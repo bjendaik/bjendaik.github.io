@@ -4,14 +4,27 @@
 #include <ArduinoJson.h>
 #include <mqtt_client.h>
 #include <esp_system.h>
+#include <esp_idf_version.h>
 #include <mbedtls/base64.h>
 #include <driver/gpio.h>
 #include <time.h>
 #include <atomic>
 #include "schedule.h"
 
+#if ARDUINOJSON_VERSION_MAJOR >= 7
+#define JSON_DOC(name, cap) JsonDocument name
+#define JSON_ARRAY(parent, key) (parent)[key].to<JsonArray>()
+#define JSON_OBJECT(parent, key) (parent)[key].to<JsonObject>()
+#define JSON_ADD_OBJECT(parent) (parent).add<JsonObject>()
+#else
+#define JSON_DOC(name, cap) DynamicJsonDocument name(cap)
+#define JSON_ARRAY(parent, key) (parent).createNestedArray(key)
+#define JSON_OBJECT(parent, key) (parent).createNestedObject(key)
+#define JSON_ADD_OBJECT(parent) (parent).createNestedObject()
+#endif
+
 constexpr int MAX_RELAYS=8, MAX_EVENTS=8, MAX_PACKET=6144;
-constexpr char VERSION[]="0.1.0-dev.1";
+constexpr char VERSION[]="0.1.0-dev.2";
 struct Relay {
   bool configured=false, activeLow=true, on=false;
   uint8_t pin=0, count=0;
@@ -94,8 +107,8 @@ bool parseRelay(JsonObjectConst o, Relay &r) {
 void relayJson(JsonObject o, int i, const Relay &r, bool runtime) {
   o["id"]=i; o["name"]=r.name; o["gpio"]=r.pin; o["active_low"]=r.activeLow;
   if(runtime)o["on"]=r.on;
-  JsonArray a=o.createNestedArray("schedules");
-  for(int j=0;j<r.count;j++){auto s=a.createNestedObject();s["enabled"]=r.events[j].enabled;s["days"]=r.events[j].days;s["minute"]=r.events[j].minute;s["on"]=r.events[j].on;}
+  JsonArray a=JSON_ARRAY(o, "schedules");
+  for(int j=0;j<r.count;j++){auto s=JSON_ADD_OBJECT(a);s["enabled"]=r.events[j].enabled;s["days"]=r.events[j].days;s["minute"]=r.events[j].minute;s["on"]=r.events[j].on;}
 }
 String readBlob(const char *key, size_t max) {
   size_t n=prefs.getBytesLength(key);if(!n||n>max)return "";
@@ -104,13 +117,13 @@ String readBlob(const char *key, size_t max) {
   buf[n]=0;String out(buf);free(buf);return out;
 }
 bool saveRelays(int slot, const Relay &replacement) {
-  DynamicJsonDocument doc(24576); auto a=doc.to<JsonArray>();
-  for(int i=0;i<MAX_RELAYS;i++){const Relay &r=i==slot?replacement:relays[i];if(r.configured)relayJson(a.createNestedObject(),i,r,false);}
+  JSON_DOC(doc, 24576); auto a=doc.to<JsonArray>();
+  for(int i=0;i<MAX_RELAYS;i++){const Relay &r=i==slot?replacement:relays[i];if(r.configured)relayJson(JSON_ADD_OBJECT(a),i,r,false);}
   String json; if(doc.overflowed()||!serializeJson(doc,json))return false;
   return prefs.putBytes("relays",json.c_str(),json.length())==json.length();
 }
 void loadRelays(){
-  DynamicJsonDocument doc(24576); String data=readBlob("relays",16000);if(!data.length())return;
+  JSON_DOC(doc, 24576); String data=readBlob("relays",16000);if(!data.length())return;
   if(deserializeJson(doc,data)||!doc.is<JsonArray>()){Serial.println("Invalid relay config; all disabled.");return;}
   Relay parsed[MAX_RELAYS]={};
   for(JsonObjectConst o:doc.as<JsonArrayConst>()){
@@ -137,7 +150,7 @@ void processSerial(){
     if(c=='\n'){
       if(!overflow&&line.length()){
         if(line=="INFO"){Serial.printf("ID: %s | %s | MQTT: %s | time: %s\n",deviceId.c_str(),VERSION,ready?"online":"offline",timeValid()?"synced":"unsynced");}
-        else if(!provisioned){DynamicJsonDocument doc(20000);if(!deserializeJson(doc,line)&&loadNetwork(doc.as<JsonObjectConst>())&&prefs.putBytes("network",line.c_str(),line.length())==line.length()){Serial.println("SAVED; rebooting.");delay(100);ESP.restart();}else Serial.println("Invalid configuration or storage failure.");}
+        else if(!provisioned){JSON_DOC(doc, 20000);if(!deserializeJson(doc,line)&&loadNetwork(doc.as<JsonObjectConst>())&&prefs.putBytes("network",line.c_str(),line.length())==line.length()){Serial.println("SAVED; rebooting.");delay(100);ESP.restart();}else Serial.println("Invalid configuration or storage failure.");}
         else if(line=="RESET_NETWORK"){for(auto &r:relays)if(r.configured)setRelay(r,false);prefs.remove("network");Serial.println("Network config cleared; rebooting.");delay(100);ESP.restart();}
         else Serial.println("Already provisioned. Use INFO or RESET_NETWORK via USB.");
       }
@@ -149,7 +162,7 @@ void publish(const String &topic, const String &payload, bool retain=false){
   if(connected.load()&&mqtt)esp_mqtt_client_enqueue(mqtt,topic.c_str(),payload.c_str(),payload.length(),1,retain,true);
 }
 void announce(){
-  DynamicJsonDocument d(1024);d["device_id"]=deviceId;d["device_name"]=deviceName;d["device_type"]="smart_switch";d["chip"]="esp32";d["version"]=VERSION;auto m=d.createNestedObject("mqtt");m["rpc_nonce"]=nonce;m["interval_seconds"]=3;
+  JSON_DOC(d, 1024);d["device_id"]=deviceId;d["device_name"]=deviceName;d["device_type"]="smart_switch";d["chip"]="esp32";d["version"]=VERSION;auto m=JSON_OBJECT(d, "mqtt");m["rpc_nonce"]=nonce;m["interval_seconds"]=3;
   String s;serializeJson(d,s);publish(rootTopic+"/state",s,true);
   publish(availabilityTopic,"{\"device_id\":\""+deviceId+"\",\"online\":true}",true);
 }
@@ -180,8 +193,25 @@ void mqttEvent(void *,esp_event_base_t,int32_t ev,void *ptr){
 void startMqtt(){
   uri="mqtts://"+broker+":"+String(port);
   esp_mqtt_client_config_t cfg={};
+#if ESP_IDF_VERSION_MAJOR >= 5
+  // Arduino ESP32 3.x / ESP-IDF 5.x reorganized MQTT configuration.
+  cfg.broker.address.uri=uri.c_str();
+  cfg.broker.verification.certificate=ca.c_str();
+  cfg.credentials.client_id=deviceId.c_str();
+  cfg.credentials.username=mqttUser.c_str();
+  cfg.credentials.authentication.password=mqttPass.c_str();
+  cfg.session.last_will.topic=availabilityTopic.c_str();
+  cfg.session.last_will.msg=lwt.c_str();
+  cfg.session.last_will.msg_len=lwt.length();
+  cfg.session.last_will.qos=1;
+  cfg.session.last_will.retain=true;
+  cfg.session.keepalive=20;
+  cfg.buffer.size=8192;
+  cfg.network.timeout_ms=5000;
+#else
   cfg.uri=uri.c_str();cfg.client_id=deviceId.c_str();cfg.username=mqttUser.c_str();cfg.password=mqttPass.c_str();
   cfg.cert_pem=ca.c_str();cfg.lwt_topic=availabilityTopic.c_str();cfg.lwt_msg=lwt.c_str();cfg.lwt_msg_len=lwt.length();cfg.lwt_qos=1;cfg.lwt_retain=true;cfg.keepalive=20;cfg.buffer_size=8192;cfg.network_timeout_ms=5000;
+#endif
   mqtt=esp_mqtt_client_init(&cfg);
   if(mqtt){esp_mqtt_client_register_event(mqtt,MQTT_EVENT_ANY,mqttEvent,nullptr);if(esp_mqtt_client_start(mqtt)!=ESP_OK){esp_mqtt_client_destroy(mqtt);mqtt=nullptr;}}
 }
@@ -190,13 +220,13 @@ void response(const String &client,const String &id,int status, const String &bo
   for(size_t i=0;i<parts;i++){
     unsigned char out[2048];size_t n=0,len=min(CHUNK,body.length()-i*CHUNK);
     if(mbedtls_base64_encode(out,sizeof(out),&n,(const unsigned char*)body.c_str()+i*CHUNK,len)!=0)return;
-    out[n]=0;DynamicJsonDocument doc(4096);doc["device_id"]=deviceId;doc["id"]=id;doc["part"]=i;doc["parts"]=parts;doc["status"]=status;doc["encoding"]="base64";doc["data"]=(char*)out;
+    out[n]=0;JSON_DOC(doc, 4096);doc["device_id"]=deviceId;doc["id"]=id;doc["part"]=i;doc["parts"]=parts;doc["status"]=status;doc["encoding"]="base64";doc["data"]=(char*)out;
     String payload;serializeJson(doc,payload);publish(rootTopic+"/rpc/response/"+client,payload);
   }
 }
 String statusJson(){
-  DynamicJsonDocument d(24576);d["device_id"]=deviceId;d["device_name"]=deviceName;d["device_type"]="smart_switch";d["version"]=VERSION;d["uptime_ms"]=millis();d["time_valid"]=timeValid();d["timezone"]="Asia/Ho_Chi_Minh";auto a=d.createNestedArray("relays");
-  for(int i=0;i<MAX_RELAYS;i++)if(relays[i].configured)relayJson(a.createNestedObject(),i,relays[i],true);
+  JSON_DOC(d, 24576);d["device_id"]=deviceId;d["device_name"]=deviceName;d["device_type"]="smart_switch";d["version"]=VERSION;d["uptime_ms"]=millis();d["time_valid"]=timeValid();d["timezone"]="Asia/Ho_Chi_Minh";auto a=JSON_ARRAY(d, "relays");
+  for(int i=0;i<MAX_RELAYS;i++)if(relays[i].configured)relayJson(JSON_ADD_OBJECT(a),i,relays[i],true);
   String s;serializeJson(d,s);return s;
 }
 bool reserveRequest(const String &id,uint32_t exp){
@@ -207,10 +237,10 @@ bool reserveRequest(const String &id,uint32_t exp){
   return false;
 }
 void processRequest(const char *payload){
-  DynamicJsonDocument d(12000);if(deserializeJson(d,payload))return;
+  JSON_DOC(d, 12000);if(deserializeJson(d,payload))return;
   String id=d["id"]|"", client=d["client_id"]|"", target=d["device_id"]|"", n=d["nonce"]|"";
   if(!validId(id,128)||!validId(client)||target!=deviceId||n!=nonce)return;
-  if(String(d["kind"]|"")=="hello"){DynamicJsonDocument h(512);h["device_id"]=deviceId;h["uptime_ms"]=millis();h.createNestedObject("mqtt")["rpc_nonce"]=nonce;String body;serializeJson(h,body);response(client,id,200,body);return;}
+  if(String(d["kind"]|"")=="hello"){JSON_DOC(h, 512);h["device_id"]=deviceId;h["uptime_ms"]=millis();JSON_OBJECT(h, "mqtt")["rpc_nonce"]=nonce;String body;serializeJson(h,body);response(client,id,200,body);return;}
   if(!d["expires_ms"].is<uint32_t>())return;
   uint32_t exp=d["expires_ms"];int32_t left=(int32_t)(exp-millis());
   if(left<=0||left>35000)return;
@@ -218,7 +248,7 @@ void processRequest(const char *payload){
   if(method=="GET"&&path=="/api/status"){response(client,id,200,statusJson());return;}
   if(method!="POST"||(path!="/api/switch/set"&&path!="/api/switch/config"&&path!="/api/switch/remove")){response(client,id,404,"{\"error\":\"Unsupported API\"}");return;}
   if(!reserveRequest(client+"_"+id,exp)){response(client,id,409,"{\"error\":\"Duplicate or busy; read state again\"}");return;}
-  DynamicJsonDocument b(10000);const char *body=d["body"]|"";
+  JSON_DOC(b, 10000);const char *body=d["body"]|"";
   if(deserializeJson(b,body)||!b["id"].is<int>()){response(client,id,400,"{\"error\":\"Invalid payload\"}");return;}
   int i=b["id"];if(i<0||i>=MAX_RELAYS){response(client,id,400,"{\"error\":\"Invalid relay ID\"}");return;}
   if(path=="/api/switch/set"){
@@ -249,7 +279,7 @@ void setup(){
   uint64_t mac=ESP.getEfuseMac();char id[32];snprintf(id,sizeof(id),"switch_%012llx",(unsigned long long)(mac&0xffffffffffffULL));deviceId=id;
   if(!prefs.begin("switch",false,"switch_nvs")||!requests){Serial.println("Storage or queue failure.");return;}
   loadRelays();String network=readBlob("network",18000);
-  DynamicJsonDocument d(20000);provisioned=network.length()&&!deserializeJson(d,network)&&loadNetwork(d.as<JsonObjectConst>());
+  JSON_DOC(d, 20000);provisioned=network.length()&&!deserializeJson(d,network)&&loadNetwork(d.as<JsonObjectConst>());
   Serial.printf("Smart Switch %s | %s\n",VERSION,deviceId.c_str());
   if(!provisioned){Serial.println("Send one-line provisioning JSON over USB.");return;}
   rootTopic=prefix+"/"+deviceId;requestTopic=rootTopic+"/rpc/request";availabilityTopic=rootTopic+"/availability";lwt="{\"device_id\":\""+deviceId+"\",\"online\":false}";

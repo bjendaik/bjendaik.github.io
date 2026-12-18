@@ -1,4 +1,4 @@
-# Solar Cloud · Smart Switch 0.1.0-dev.1
+# Solar Cloud · Smart Switch 0.1.0-dev.2
 
 Firmware mới độc lập dành cho ESP32 Classic (board PlatformIO esp32dev, flash 4 MB; không phải ESP32-S3). **Bản thử nghiệm, chưa kiểm chứng trên phần cứng.**
 
@@ -10,6 +10,13 @@ Firmware mới độc lập dành cho ESP32 Classic (board PlatformIO esp32dev, 
 - Công tắc hiện trong bộ chọn thiết bị hiện có qua descriptor `device_type: smart_switch`. Biến tần cũ tiếp tục dùng dashboard cũ.
 - MQTT TLS bắt buộc xác minh CA, topic/nonce/expiry giữ tương thích RPC Solar Cloud. Không thực thi yêu cầu retained, command hết hạn hay lệnh ghi trùng.
 - Chỉ hỏi dữ liệu thiết bị đang được xem; không publish toàn bộ trạng thái định kỳ. Chưa hỗ trợ OTA, lịch đếm ngược, web LAN hoặc thay cấu hình Wi-Fi/MQTT qua Internet.
+
+## Arduino IDE
+
+- ESP32 core 3.3.0 và ArduinoJson 7.4.1; cũng duy trì hỗ trợ 2.0.17 + 6.21.5.
+- Chạy `python export_arduino.py` để tạo thư mục `ArduinoIDE/SmartSwitch`, mở sketch SmartSwitch.ino và giữ partitions.csv cùng thư mục.
+- Board ESP32 Dev Module, flash 4MB, DIO, 40MHz, Default Partition Scheme (CSV đi kèm), nạp USB, Serial Monitor 115200. Dùng provisioning USB ở dưới; không đưa mật khẩu vào kho mã.
+- DEV.2 cập nhật API MQTT ESP-IDF5 và ArduinoJson 7, giữ nguyên giao thức Solar Cloud, phân vùng NVS, lịch và cấu hình relay.
 
 ## Nạp và kết nối
 
