@@ -1,6 +1,6 @@
 # Solar Cloud · Smart Switch 0.1.0-dev.6
 
-Firmware mới độc lập dành cho ESP32 Classic (board ESP32 Dev Module, flash 4 MB; không phải ESP32-S3). **Bản thử nghiệm, chưa kiểm chứng trên phần cứng.**
+Firmware mới độc lập dành cho ESP32 Classic (board ESP32 Dev Module, flash 4 MB; không phải ESP32-S3). **Bản DEV.6: người dùng đã xác nhận thử AP/đầu ra GPIO trên ESP32 thật; chưa xác nhận toàn bộ lịch, MQTT và tải công suất thật.**
 
 ## Khả năng
 
@@ -38,7 +38,7 @@ Firmware mới độc lập dành cho ESP32 Classic (board ESP32 Dev Module, fla
 
 - Cấu hình đầy đủ GPIO bằng gpio_config trên Core 3.3.0, đặt latch OFF trước khi kích hoạt driver. Bật input readback cùng output để đọc lại mức logic của chân.
 - NVS mặc định không đổi so với DEV.4: không cần CSV, cấu hình relay/lịch không đổi.
-- AP hiện mức logic đọc lại của GPIO. Serial Monitor 115200 ghi GPIO, ON/OFF, mức mong đợi và mức đọc được; lỗi khởi tạo/đọc lệch không được báo HTTP thành công.
+- AP và Solar Cloud hiển thị mức logic đọc lại của GPIO. Serial Monitor 115200 ghi GPIO, ON/OFF, mức mong đợi và mức đọc được; lỗi khởi tạo/đọc lệch không được báo HTTP thành công.
 - Đo không tải GPIO23 so với GND. Active HIGH: Bật khoảng 3,3 V/Tắt 0 V; active LOW ngược lại. Readback chỉ là mức logic digital ở chân, không xác nhận điện áp analog chính xác hay tiếp điểm relay.
 
 ## GPIO và an toàn
@@ -52,3 +52,5 @@ Trước khi thử, ngắt tải công suất; dùng đầu vào relay/driver t�
 - `g++ -std=c++11 -Wall -Wextra -Werror test/schedule_test.cpp -o /tmp/switch-test && /tmp/switch-test` kiểm tra GPIO, lịch ngày/giờ, lịch trùng, chống lặp phút.
 - `arduino-cli compile` kiểm tra build thật; kiểm thử thêm TLS/ACL, NTP, MQTT reconnect, GPIO thật và mất nguồn. Chỉ phát hành firmware sau khi các kiểm thử này qua.
 - Từ thư mục gốc Pages, `python build-cloud.py` xây lại shell/router/Smart Switch, không tái sinh LuxPower dashboard hoặc thay vendor MQTT. `index.html` vẫn là trang độc lập đã nhúng mọi giao diện.
+
+- `python SmartSwitch/test/cloud_mock_test.py` (từ thư mục gốc, cần Playwright + Chromium) kiểm tra bộ chọn thiết bị, cấu hình, bật/tắt, lịch và định tuyến RPC với MQTT giả lập, không liên hệ broker thật.

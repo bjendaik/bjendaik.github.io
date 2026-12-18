@@ -8,12 +8,6 @@ bar='''<nav class="bar" style="margin-bottom:14px"><span class="muted">AP · đi
 assert html.count('<body><main>')==1
 html=html.replace('<body><main>','<body><main>'+bar,1)
 html=html.replace("function updateButtons(){", "function updateButtons(){$('syncClock').disabled=busy||!loaded||editId!==null;",1)
-# Show the actual digital voltage level at the ESP32 pad, not contact feedback.
-marker="  const box=el('div',undefined,'schedule-summary');"
-assert marker in html
-html=html.replace(marker,"""  if(r.gpio_ready===false)card.append(el('p','Lỗi khởi tạo GPIO; xem Serial Monitor.','muted'));
-  else if(r.gpio_level===0||r.gpio_level===1)card.append(el('p','Đọc chân GPIO: '+(r.gpio_level===1?'HIGH (≈3,3 V)':'LOW (≈0 V)')+(r.gpio_ok?'':' · Mức đọc không khớp lệnh!'),'muted'));
-"""+marker,1)
 html=html.replace("read();plan();", """
 $('syncClock').onclick=()=>write('/api/time',{epoch:Math.floor(Date.now()/1000)},'Đã đồng bộ giờ điện thoại.');
 read();plan();

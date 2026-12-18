@@ -104,8 +104,8 @@ Thay `index.html` trên GitHub và giữ `config.js` WSS/topic đang dùng. Firm
 Nguồn phát triển: `cloud.js`, `cloud-shell.html`, `generate.py`, `vendor`, `MQTT_LICENSE.md`. Chạy `python3 SolarCloud/generate.py` sau khi sửa nguồn/giao diện firmware để sinh lại index.html. Trang và firmware đã được kiểm tra bằng mô phỏng/browser trong workspace; gói không tự publish GitHub hoặc truy cập broker/ESP32 thật của bạn.
 
 
-## Smart Switch (ESP32 Classic) · DEV
+## Smart Switch (ESP32 Classic) · DEV.6
 
-Firmware độc lập và giao diện quản lý nhiều relay đang được phát triển trong [SmartSwitch/](SmartSwitch/README.md). Mỗi relay có GPIO, mức kích LOW/HIGH, tối đa 8 mốc giờ Bật/Tắt theo ngày, lưu và thực thi trên ESP32. Không thay firmware biến tần hay `update.json`. Đây là bản DEV, cần build và kiểm tra thiết bị thật trước khi dùng tải thật.
+Firmware độc lập và giao diện quản lý nhiều relay được tích hợp vào Solar Cloud, mã nguồn tại [SmartSwitch/](SmartSwitch/README.md). Mỗi relay có GPIO, mức kích LOW/HIGH, tối đa 8 mốc giờ Bật/Tắt theo ngày, lưu và thực thi trên ESP32. Không thay firmware biến tần hay `update.json`. DEV.6 đã được người dùng xác nhận thử điều khiển GPIO ở AP trên ESP32 thật. Kết nối MQTT từ xa và toàn bộ lịch/tải thật vẫn cần kiểm tra. Chọn thiết bị “Công tắc” sau khi ESP32 kết nối broker và hiển thị online. Chỉ dùng Arduino Core 3.3.0 + ArduinoJson 7.4.1, không cần CSV.
 
 Khi chỉ cập nhật phần Cloud/Smart Switch, chạy `python build-cloud.py` để giữ nguyên hai dashboard LuxPower/MQTT vendor đang nhúng trong `index.html`. Full build bằng `generate.py` vẫn cần source LuxPowerListener ngoài repo và sẽ tái sinh các dashboard, không dùng cho thay đổi chỉ liên quan Smart Switch.

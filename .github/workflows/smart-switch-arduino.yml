@@ -1,7 +1,7 @@
 name: Smart Switch Arduino IDE
 on:
   push:
-    branches: ['feature/smart-switch-classic']
+    branches: ['main', 'feature/smart-switch-classic']
     paths: ['SmartSwitch/**', '.github/workflows/smart-switch-arduino.yml']
   pull_request:
     paths: ['SmartSwitch/**', '.github/workflows/smart-switch-arduino.yml']
