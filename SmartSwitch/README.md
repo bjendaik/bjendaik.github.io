@@ -1,14 +1,16 @@
-# Solar Cloud · Smart Switch 0.1.0-dev.6
+# Solar Cloud · Smart Switch 0.1.0-dev.7
 
-Firmware mới độc lập dành cho ESP32 Classic (board ESP32 Dev Module, flash 4 MB; không phải ESP32-S3). **Bản DEV.6: người dùng đã xác nhận thử AP/đầu ra GPIO trên ESP32 thật; chưa xác nhận toàn bộ lịch, MQTT và tải công suất thật.**
+Firmware mới độc lập dành cho ESP32 Classic (board ESP32 Dev Module, flash 4 MB; không phải ESP32-S3). **DEV.7 đơn giản hóa cấu hình mạng và bổ sung mục Smart Switch riêng trên Cloud; giữ phần GPIO/AP đã được xác nhận ở DEV.6. Chưa xác nhận toàn bộ lịch, MQTT và tải công suất thật của DEV.7.**
 
 ## Khả năng
+
+- Mỗi relay có khoảng nghỉ ít nhất 1 giây giữa hai lần đổi trạng thái; áp dụng cả AP, MQTT và lịch. Lệnh tay quá nhanh bị từ chối, lịch đến trong khoảng nghỉ sẽ chờ. Xóa relay hoặc tắt an toàn khi reset được ưu tiên.
 
 - 0–8 relay, mỗi relay có GPIO, tên và mức kích LOW/HIGH do người dùng chọn trên Solar Cloud hoặc web AP.
 - 0–8 mốc giờ ON/OFF riêng từng relay, có ngày trong tuần và trạng thái kích hoạt; giờ Việt Nam UTC+7.
 - Lịch lưu NVS và thực hiện trên ESP32, không cần tab hoặc MQTT. Sau khi mất nguồn, tất cả relay có cấu hình khởi động OFF; cần NTP hoặc đồng bộ giờ từ điện thoại ở AP để lịch chạy lại. Không chạy bù mốc đã qua. Lệnh tay giữ đến mốc kế tiếp. Chỉnh GPIO/mức kích khi relay đang bật bị từ chối; GPIO mới luôn OFF.
 - Công tắc hiện trong bộ chọn thiết bị hiện có qua descriptor `device_type: smart_switch`. Biến tần cũ tiếp tục dùng dashboard cũ.
-- MQTT TLS bắt buộc xác minh CA, topic/nonce/expiry giữ tương thích RPC Solar Cloud. Không thực thi yêu cầu retained, command hết hạn hay lệnh ghi trùng.
+- MQTT TLS tự xác minh broker bằng bộ CA công cộng của ESP-IDF, topic/nonce/expiry giữ tương thích RPC Solar Cloud. Không thực thi yêu cầu retained, command hết hạn hay lệnh ghi trùng.
 - Chỉ hỏi dữ liệu thiết bị đang được xem; không publish toàn bộ trạng thái định kỳ. Chưa hỗ trợ OTA, lịch đếm ngược, web LAN hoặc thay cấu hình Wi-Fi/MQTT qua Internet.
 
 ## Arduino IDE
@@ -16,7 +18,7 @@ Firmware mới độc lập dành cho ESP32 Classic (board ESP32 Dev Module, fla
 - Chỉ hỗ trợ ESP32 core 3.3.0 và ArduinoJson 7.4.1; đã bỏ nhánh tương thích và build Core cũ.
 - Chạy `python export_arduino.py` để tạo thư mục `ArduinoIDE/SmartSwitch`, mở sketch SmartSwitch.ino; không cần CSV hoặc file mã nguồn kèm theo.
 - Board ESP32 Dev Module, flash 4MB, DIO, 40MHz, Default Partition Scheme (có sẵn trong ESP32 core), nạp USB, Serial Monitor 115200. Dùng trang AP ở dưới; không đưa mật khẩu vào kho mã.
-- DEV.4 dùng Preferences trên NVS mặc định thay vì phân vùng riêng switch_nvs; không cần CSV, không tự xóa flash. Cấu hình đã lưu ở phân vùng riêng DEV.1–3 không tự chuyển sang phân vùng mặc định. NVS mặc định nhỏ hơn; dùng CA root PEM cần thiết, nếu lưu báo hết chỗ thì kiểm tra dung lượng/cấu hình.
+- DEV.4 dùng Preferences trên NVS mặc định thay vì phân vùng riêng switch_nvs; không cần CSV, không tự xóa flash. Cấu hình đã lưu ở phân vùng riêng DEV.1–3 không tự chuyển sang phân vùng mặc định. DEV.7 không cần nhập/lưu CA PEM; cấu hình cũ vẫn đọc được, CA cũ bị bỏ qua.
 
 ## Nạp và dùng AP (không cần Internet)
 
@@ -28,10 +30,10 @@ Firmware mới độc lập dành cho ESP32 Classic (board ESP32 Dev Module, fla
 
 ## Kết nối Solar Cloud (tùy chọn)
 
-- Từ trang AP, mở **Cài Wi-Fi / MQTT**. Điền Wi-Fi 2,4 GHz, hostname broker TLS, port, username/password MQTT, CA PEM và prefix phải trùng `config.js` (ví dụ `luxpower/nhatoi`). Dùng CA đáng tin cậy của broker, không tắt TLS.
+- Từ trang AP, mở **Cài Wi-Fi / MQTT**. Điền Wi-Fi 2,4 GHz, hostname broker, port, username/password MQTT và prefix trùng `config.js`. Mặc định broker `kd11e3a5.ala.asia-southeast1.emqxsl.com`, cổng 8883, prefix `luxpower`. Không cần nhập `mqtts://` hoặc CA; firmware tự xác minh TLS qua bộ chứng chỉ CA công cộng của ESP-IDF (broker tự ký hoặc CA riêng không được hỗ trợ).
 - Tạo MQTT user riêng: publish `<prefix>/<device_id>/state`, `.../availability`, `.../rpc/response/+`; subscribe `.../rpc/request`. User web dùng ACL vốn có.
 - Lưu cấu hình để khởi động lại sang Wi-Fi router. Nếu đã lưu cấu hình thì có thể chọn **Thoát AP, dùng cấu hình đã lưu**. Khi khởi động lại tất cả relay về OFF. Cấu hình và lịch giữ nguyên. Nếu Wi-Fi không kết nối được trong 30 giây, AP mở lại.
-- Đăng nhập website bản tích hợp và chọn thiết bị Công tắc. Chức năng điều khiển từ xa cần Internet và MQTT.
+- Đăng nhập website bản tích hợp và mở mục Smart Switch rồi chọn thiết bị công tắc. Chức năng điều khiển từ xa cần Internet và MQTT.
 - Tùy chọn dự phòng qua USB: `provision.py` và `provision.example.json` vẫn tương thích; `INFO` xem trạng thái, `RESET_NETWORK` xóa cấu hình mạng và khởi động lại (giữ relay/lịch).
 
 ## Kiểm tra đầu ra GPIO (từ DEV.5)

@@ -2,6 +2,11 @@
 #include <initializer_list>
 #include <cassert>
 int main(){
+  assert(relayCooldownMs(1000,1000)==1000);
+  assert(relayCooldownMs(1999,1000)==1);
+  assert(relayCooldownMs(2000,1000)==0);
+  assert(relayCooldownMs(4294967296ULL+250,4294967296ULL)==750);
+  assert(relayCooldownMs(5000,1000)==0);
   assert(relayOutputLevel(true,false)&&!relayOutputLevel(false,false));
   assert(!relayOutputLevel(true,true)&&relayOutputLevel(false,true));
   assert(allowedPin(23)&&allowedPin(32));

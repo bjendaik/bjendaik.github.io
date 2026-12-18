@@ -13,6 +13,11 @@ inline bool matchesSchedule(const ScheduleEvent &s, int weekday, int minute) {
     (s.days & (1u << weekday)) && s.minute == minute;
 }
 inline bool relayOutputLevel(bool on, bool activeLow) { return on != activeLow; }
+// Millisecond cooldown uses a monotonic 64-bit clock, independent of NTP.
+inline uint32_t relayCooldownMs(uint64_t now, uint64_t lastChange) {
+  const uint64_t elapsed=now-lastChange;
+  return elapsed>=1000?0:static_cast<uint32_t>(1000-elapsed);
+}
 inline bool allowedPin(int pin) {
   switch (pin) {
     // Avoid flash, strap, UART, input-only and possible WROVER PSRAM pins.

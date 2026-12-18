@@ -15,13 +15,13 @@ MOCK = r"""<script>
 (() => {
  const prefix = 'mock/lab', encoder = new TextEncoder(), relays = [];
  const dev = {
-   switch_test:{device_id:'switch_test',device_type:'smart_switch',device_name:'Công tắc thử',version:'0.1.0-dev.6',mqtt:{rpc_nonce:'test_switch_nonce',interval_seconds:3}},
+   switch_test:{device_id:'switch_test',device_type:'smart_switch',device_name:'Công tắc thử',version:'0.1.0-dev.7',mqtt:{rpc_nonce:'test_switch_nonce',interval_seconds:3}},
    lux_test:{device_id:'lux_test',device_name:'LuxPower thử',mqtt:{rpc_nonce:'test_lux_nonce',interval_seconds:3}}
  };
  const calls = []; window.__mock = {calls,relays};
  function state(id) {
    return {...dev[id], uptime_ms:Math.floor(performance.now()+5000),time_valid:true,timezone:'Asia/Ho_Chi_Minh',
-     ...(id==='switch_test'?{relays:relays.map(r=>({...r,gpio_ready:true,gpio_level:Number(r.on!==r.active_low),gpio_expected:Number(r.on!==r.active_low),gpio_ok:true}))}:{})};
+     ...(id==='switch_test'?{relays:relays.map(r=>({...r,gpio_ready:true,gpio_level:Number(r.on!==r.active_low),gpio_expected:Number(r.on!==r.active_low),gpio_ok:true,cooldown_ms:r.changedAt===undefined?0:Math.max(0,Math.min(1000,r.changedAt+1000-performance.now()))}))}:{})};
  }
  window.mqtt={connect(url, options){
   const events={}, emit=(k,...args)=>events[k]?.(...args);
@@ -49,7 +49,7 @@ MOCK = r"""<script>
         const i=relays.findIndex(r=>r.id===b.id);
         if(c.path==='/api/switch/config'){
           const next={...b,on:i>=0?relays[i].on:false};if(i<0)relays.push(next);else relays[i]=next;
-        }else if(c.path==='/api/switch/set'&&i>=0)relays[i].on=b.on;
+        }else if(c.path==='/api/switch/set'&&i>=0){if(relays[i].on!==b.on&&relays[i].changedAt!==undefined&&performance.now()-relays[i].changedAt<1000)code=429;else if(relays[i].on!==b.on){relays[i].on=b.on;relays[i].changedAt=performance.now();}}
         else if(c.path==='/api/switch/remove'&&i>=0)relays.splice(i,1);
         else code=400;
         data=code===200?state(id):{error:'invalid mock operation'};
@@ -88,7 +88,8 @@ with sync_playwright() as pw:
     page.locator("#cloudPassword").fill("mock-password")
     page.locator("#cloudConnect").click()
     expect(page.locator("#cloudDevice option[value='switch_test']")).to_have_text("Công tắc · Công tắc thử")
-    expect(page.locator("#cloudDevice option[value='lux_test']")).to_have_text("LuxPower thử")
+    expect(page.locator("#cloudSwitch")).to_have_attribute("aria-current","page")
+    expect(page.locator("#cloudDevice option[value='lux_test']")).to_have_count(0)
     page.locator("#cloudDevice").select_option("switch_test")
     frame=page.frame_locator("#cloudFrame")
     expect(frame.locator("h1")).to_have_text("Công tắc thông minh")
@@ -106,10 +107,14 @@ with sync_playwright() as pw:
     page.wait_for_timeout(120)
     frame.get_by_role("button", name="Bật Đèn thử").click()
     expect(frame.locator(".state")).to_have_text("ĐANG BẬT")
+    expect(frame.get_by_role("button",name="Tắt Đèn thử")).to_be_disabled()
+    expect(frame.get_by_role("button",name="Tắt Đèn thử")).to_be_enabled(timeout=2000)
     expect(frame.locator(".card")).to_contain_text("Đọc chân GPIO: HIGH")
     page.wait_for_timeout(120)
     frame.get_by_role("button", name="Tắt Đèn thử").click()
     expect(frame.locator(".state")).to_have_text("ĐANG TẮT")
+    expect(frame.get_by_role("button",name="Bật Đèn thử")).to_be_disabled()
+    expect(frame.get_by_role("button",name="Bật Đèn thử")).to_be_enabled(timeout=2000)
     expect(frame.locator(".card")).to_contain_text("Đọc chân GPIO: LOW")
     page.wait_for_timeout(120)
     frame.get_by_role("button", name="Cài đặt", exact=True).click()
@@ -117,11 +122,15 @@ with sync_playwright() as pw:
     frame.locator("#save").click()
     expect(frame.locator(".eventline")).to_contain_text("08:30")
     page.wait_for_timeout(120)
+    page.locator("#cloudLux").click()
+    expect(page.locator("#cloudDevice option[value='lux_test']")).to_have_text("LuxPower thử")
+    expect(page.locator("#cloudDevice option[value='switch_test']")).to_have_count(0)
     page.locator("#cloudDevice").select_option("lux_test")
     assert page.locator("#cloudFrame").get_attribute("srcdoc").find("Công tắc thông minh") == -1, "Wrong dashboard for inverter"
     assert page.evaluate("window.SolarCloud.active('lux_test')")
     assert not page.evaluate("window.SolarCloud.active('switch_test')")
-    page.locator("#cloudDevice").select_option("switch_test")
+    frame.locator("a[href='#smart-switch']").click()
+    expect(page.locator("#cloudSwitch")).to_have_attribute("aria-current","page")
     expect(frame.locator(".eventline")).to_contain_text("08:30")
     page.wait_for_timeout(120)
     expect(frame.locator(".relay-name")).to_have_text("Đèn thử")
