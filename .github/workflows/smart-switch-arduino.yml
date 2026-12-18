@@ -33,8 +33,9 @@ jobs:
           arduino-cli lib install ArduinoJson@${{ matrix.json }}
       - run: python -m pip install esptool==${{ matrix.esptool }}
       - run: python SmartSwitch/export_arduino.py /tmp/arduino-export
-      - name: Compile Arduino sketch
-        run: arduino-cli compile --fqbn esp32:esp32:esp32 --output-dir /tmp/arduino-build /tmp/arduino-export/SmartSwitch
+      - run: test ! -e /tmp/arduino-export/SmartSwitch/partitions.csv
+      - name: Compile Arduino sketch (stock default partition)
+        run: arduino-cli compile --fqbn esp32:esp32:esp32:PartitionScheme=default --output-dir /tmp/arduino-build /tmp/arduino-export/SmartSwitch
       - uses: actions/upload-artifact@v4
         with:
           name: SmartSwitch-ArduinoIDE-core-${{ matrix.core }}

@@ -27,7 +27,7 @@
 #endif
 
 constexpr int MAX_RELAYS=8, MAX_EVENTS=8, MAX_PACKET=6144;
-constexpr char VERSION[]="0.1.0-dev.3";
+constexpr char VERSION[]="0.1.0-dev.4";
 struct Relay {
   bool configured=false, activeLow=true, on=false;
   uint8_t pin=0, count=0;
@@ -260,7 +260,7 @@ String relayAction(const String &path,const char *body,int &code){
       for(int j=0;j<MAX_RELAYS;j++)if(j!=i&&relays[j].configured&&relays[j].pin==next.pin){code=409;return "{\"error\":\"GPIO already assigned\"}";}
     }
     if(relays[i].configured&&relays[i].on&&next.configured&&(next.pin!=relays[i].pin||next.activeLow!=relays[i].activeLow)){code=409;return "{\"error\":\"Turn relay off before changing GPIO or polarity\"}";}
-    if(!saveRelays(i,next)){code=500;return "{\"error\":\"Storage failed\"}";}
+    if(!saveRelays(i,next)){Serial.printf("Relay save failed; NVS free entries: %u\n",(unsigned)prefs.freeEntries());code=500;return "{\"error\":\"Storage failed\"}";}
     bool samePin=relays[i].configured&&next.configured&&relays[i].pin==next.pin&&relays[i].activeLow==next.activeLow;
     if(samePin)next.on=relays[i].on;else if(relays[i].configured)disablePin(relays[i]);
     relays[i]=next;if(next.configured&&!samePin)configurePin(relays[i]);
@@ -343,7 +343,8 @@ void saveAPNetwork(){
     d.clear();
     if(previous.length()&&!deserializeJson(d,previous))loadNetwork(d.as<JsonObjectConst>());
     else {wifiSsid="";wifiPass="";broker="";mqttUser="";mqttPass="";ca="";prefix="";deviceName="";port=8883;}
-    apSend(500,"text/plain","Storage failed");return;
+    Serial.printf("Network save failed; NVS free entries: %u\n",(unsigned)prefs.freeEntries());
+    apSend(500,"text/plain","NVS save failed. Check free space, especially CA certificate size.");return;
   }
   apSend(200,"text/html; charset=utf-8","<meta charset='utf-8'>Đã lưu. ESP32 sẽ khởi động lại, relay về OFF và thử kết nối Wi-Fi.");apRestartAt=millis()+1500;
 }
@@ -412,7 +413,10 @@ void startAP(){
 void setup(){
   Serial.begin(115200);pinMode(0,INPUT_PULLUP);setenv("TZ","ICT-7",1);tzset();requests=xQueueCreate(6,sizeof(Incoming));
   uint64_t mac=ESP.getEfuseMac();char id[32];snprintf(id,sizeof(id),"switch_%012llx",(unsigned long long)(mac&0xffffffffffffULL));deviceId=id;
-  if(!prefs.begin("switch",false,"switch_nvs")||!requests){Serial.println("Storage or queue failure.");return;}
+  if(!requests){Serial.println("ERROR: MQTT request queue allocation failed.");return;}
+  // Use the stock ESP32 NVS partition. A custom partitions.csv is not required.
+  if(!prefs.begin("switch",false)){Serial.println("ERROR: Default NVS open failed. Check flash/partition settings; do not erase without backup.");return;}
+  Serial.printf("Storage: default NVS (free entries: %u)\n",(unsigned)prefs.freeEntries());
   storageReady=true;loadRelays();String network=readBlob("network",18000);
   JSON_DOC(d, 20000);provisioned=network.length()&&!deserializeJson(d,network)&&loadNetwork(d.as<JsonObjectConst>());
   Serial.printf("Smart Switch %s | %s\n",VERSION,deviceId.c_str());

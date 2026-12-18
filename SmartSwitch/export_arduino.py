@@ -10,6 +10,8 @@ parser.add_argument("destination", nargs="?", type=Path, default=root/"ArduinoID
 args=parser.parse_args()
 dest=args.destination/"SmartSwitch"
 dest.mkdir(parents=True,exist_ok=True)
+if (dest/"partitions.csv").exists():
+    parser.error("Export into a fresh directory; a legacy partitions.csv is present.")
 main=(root/"src/main.cpp").read_text(encoding="utf-8")
 schedule=(root/"src/schedule.h").read_text(encoding="utf-8").replace("#pragma once\n","",1)
 schedule=schedule.replace("};\ninline bool matchesSchedule","};\ninline bool matchesSchedule(const ScheduleEvent &s, int weekday, int minute);\ninline bool allowedPin(int pin);\ninline bool overlap(const ScheduleEvent &a, const ScheduleEvent &b);\ninline bool advanceMinute(int64_t &highWater, int64_t now);\n\ninline bool matchesSchedule",1)
@@ -27,14 +29,14 @@ main=main.replace(marker,protos+"\n\n"+marker,1)
 main=main.replace("bool validId(const String &s, size_t max=80) {","bool validId(const String &s, size_t max) {",1)
 main=main.replace("void publish(const String &topic, const String &payload, bool retain=false){","void publish(const String &topic, const String &payload, bool retain){",1)
 header="""/*
- * Solar Cloud Smart Switch 0.1.0-dev.3 — ESP32 Classic 4 MB
+ * Solar Cloud Smart Switch 0.1.0-dev.4 — ESP32 Classic 4 MB
  * Arduino IDE: esp32 3.3.0 + ArduinoJson 7.4.1 (also 2.0.17 + 6.21.5)
- * Keep partitions.csv beside SmartSwitch.ino. Required for switch_nvs.
+ * Uses standard ESP32 NVS. No custom partitions.csv required.
  * Generated from SmartSwitch/src/main.cpp and schedule.h; same MQTT protocol and relay configuration.
  * AP: connect to SmartSwitch-xxxxxx, password on Serial Monitor (115200), open http://192.168.4.1/.
  */
 """
 (dest/"SmartSwitch.ino").write_text(header+main,encoding="utf-8")
-for name in ("partitions.csv","provision.py","provision.example.json","README.md"):
+for name in ("provision.py","provision.example.json","README.md"):
     shutil.copyfile(root/name,dest/name)
 print(dest.resolve())

@@ -1,4 +1,4 @@
-# Solar Cloud · Smart Switch 0.1.0-dev.3
+# Solar Cloud · Smart Switch 0.1.0-dev.4
 
 Firmware mới độc lập dành cho ESP32 Classic (board PlatformIO esp32dev, flash 4 MB; không phải ESP32-S3). **Bản thử nghiệm, chưa kiểm chứng trên phần cứng.**
 
@@ -14,13 +14,13 @@ Firmware mới độc lập dành cho ESP32 Classic (board PlatformIO esp32dev, 
 ## Arduino IDE
 
 - ESP32 core 3.3.0 và ArduinoJson 7.4.1; cũng duy trì hỗ trợ 2.0.17 + 6.21.5.
-- Chạy `python export_arduino.py` để tạo thư mục `ArduinoIDE/SmartSwitch`, mở sketch SmartSwitch.ino và giữ partitions.csv cùng thư mục.
-- Board ESP32 Dev Module, flash 4MB, DIO, 40MHz, Default Partition Scheme (CSV đi kèm), nạp USB, Serial Monitor 115200. Dùng trang AP ở dưới; không đưa mật khẩu vào kho mã.
-- DEV.2 cập nhật API MQTT ESP-IDF5 và ArduinoJson 7, giữ nguyên giao thức Solar Cloud, phân vùng NVS, lịch và cấu hình relay.
+- Chạy `python export_arduino.py` để tạo thư mục `ArduinoIDE/SmartSwitch`, mở sketch SmartSwitch.ino; không cần CSV hoặc file mã nguồn kèm theo.
+- Board ESP32 Dev Module, flash 4MB, DIO, 40MHz, Default Partition Scheme (có sẵn trong ESP32 core), nạp USB, Serial Monitor 115200. Dùng trang AP ở dưới; không đưa mật khẩu vào kho mã.
+- DEV.4 dùng Preferences trên NVS mặc định thay vì phân vùng riêng switch_nvs; không cần CSV, không tự xóa flash. Cấu hình đã lưu ở phân vùng riêng DEV.1–3 không tự chuyển sang phân vùng mặc định. NVS mặc định nhỏ hơn; dùng CA root PEM cần thiết, nếu lưu báo hết chỗ thì kiểm tra dung lượng/cấu hình.
 
 ## Nạp và dùng AP (không cần Internet)
 
-1. Nạp ESP32 Classic qua Arduino IDE hoặc PlatformIO (4 MB, đúng board và phân vùng kèm theo), mở Serial Monitor 115200.
+1. Nạp ESP32 Classic qua Arduino IDE hoặc PlatformIO (4 MB, đúng board, phân vùng mặc định), mở Serial Monitor 115200.
 2. Lần đầu, hoặc khi mất kết nối Wi-Fi router 30 giây, ESP32 tự phát Wi-Fi `SmartSwitch-xxxxxx`. Mật khẩu WPA2 riêng được tạo và lưu ổn định, in trên Serial Monitor. Nếu đã cấu hình, giữ BOOT 5 giây **khi ESP32 đang chạy** (không giữ lúc reset) hoặc gửi `AP` qua Serial để mở AP. Nếu cần xem lại mật khẩu, vào AP và đọc Serial.
 3. Kết nối Wi-Fi đó, truy cập **http://192.168.4.1/** bằng trình duyệt. Nếu điện thoại báo không có Internet, chọn tiếp tục kết nối. Không cần DNS, app hay tài khoản cloud.
 4. Thêm relay, chọn GPIO, mức kích, tên; bật/tắt, đặt lịch Bật hoặc Tắt theo giờ và ngày lặp. Bấm **Đồng bộ giờ điện thoại** trước khi dùng lịch nếu chưa đồng bộ NTP. Mốc giờ dùng UTC+7, không chạy bù mốc đã qua. Lịch vẫn chạy khi đóng web hoặc ngắt điện thoại, khi ESP32 còn nguồn.
