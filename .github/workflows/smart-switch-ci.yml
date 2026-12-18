@@ -1,0 +1,31 @@
+name: Smart Switch static tests
+on:
+  push:
+    branches: ['main', 'feature/smart-switch-classic']
+    paths: ['SmartSwitch/**', 'smart-switch.html', 'cloud.js', 'cloud-shell.html', 'build-cloud.py', 'index.html', '.github/workflows/smart-switch-ci.yml']
+  pull_request:
+    paths: ['SmartSwitch/**', 'smart-switch.html', 'cloud.js', 'cloud-shell.html', 'build-cloud.py', 'index.html', '.github/workflows/smart-switch-ci.yml']
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: g++ -std=c++11 -Wall -Wextra -Werror SmartSwitch/test/schedule_test.cpp -o /tmp/switch-test && /tmp/switch-test
+      - run: python build-cloud.py && git diff --exit-code -- index.html
+      - run: node --check cloud.js
+      - run: python SmartSwitch/generate_ap_ui.py && git diff --exit-code -- SmartSwitch/src/ap_dashboard.h
+      - name: Install browser test runner
+        run: python -m pip install playwright==1.52.0
+      - name: Test Cloud with mock MQTT through Chromium
+        run: |
+          if command -v google-chrome >/dev/null; then
+            CHROMIUM_EXECUTABLE="$(command -v google-chrome)" python SmartSwitch/test/cloud_mock_test.py
+          else
+            python -m playwright install --with-deps chromium
+            python SmartSwitch/test/cloud_mock_test.py
+          fi

@@ -13,7 +13,7 @@ registers=page('LuxRegisterPage.h')
 def jsjson(s):return json.dumps(s,ensure_ascii=False).replace('<',r'\u003c').replace('\u2028',r'\u2028').replace('\u2029',r'\u2029')
 vendor=(work/'vendor/mqtt.min.js').read_text().replace('</script','<\\/script')
 bundles='<script>window.SOLAR_DASHBOARD='+jsjson(dashboard)+';window.SOLAR_REGISTERS='+jsjson(registers)+';</script>'
-html=(cloud/'cloud-shell.html').read_text().replace('<!-- CLOUD_VENDOR -->','<script>/* MQTT.js 5.10.4\n'+(cloud/'MQTT_LICENSE.md').read_text().replace('*/','* /')+'\n*/\n'+vendor+'</script>').replace('<!-- CLOUD_BUNDLES -->',bundles).replace('<!-- CLOUD_SCRIPT -->','<script>\n'+(cloud/'cloud.js').read_text()+'\n</script>')
+html=(cloud/'cloud-shell.html').read_text().replace('<!-- CLOUD_VENDOR -->','<script>/* MQTT.js 5.10.4\n'+(cloud/'MQTT_LICENSE.md').read_text().replace('*/','* /')+'\n*/\n'+vendor+'</script>').replace('<!-- CLOUD_BUNDLES -->',bundles).replace('<!-- SMART_SWITCH_BUNDLE -->','<script>window.SOLAR_SWITCH='+jsjson((cloud/'smart-switch.html').read_text())+';</script>').replace('<!-- CLOUD_SCRIPT -->','<script>\n'+(cloud/'cloud.js').read_text()+'\n</script>')
 (cloud/'index.html').write_text(html)
 
 print('Standalone index.html:',len(html),'bytes; shared dashboard:',len(dashboard),'registers:',len(registers))

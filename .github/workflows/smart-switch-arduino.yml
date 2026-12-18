@@ -1,0 +1,43 @@
+name: Smart Switch Arduino IDE
+on:
+  push:
+    branches: ['main', 'feature/smart-switch-classic']
+    paths: ['SmartSwitch/**', '.github/workflows/smart-switch-arduino.yml']
+  pull_request:
+    paths: ['SmartSwitch/**', '.github/workflows/smart-switch-arduino.yml']
+permissions:
+  contents: read
+jobs:
+  arduino-compile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: arduino/setup-arduino-cli@v2
+      - name: Install ESP32 core and ArduinoJson
+        run: |
+          arduino-cli core update-index --additional-urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+          arduino-cli core install esp32:esp32@3.3.0 --additional-urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+          arduino-cli lib install ArduinoJson@7.4.1
+      - run: python SmartSwitch/export_arduino.py /tmp/arduino-export
+      - run: test ! -e /tmp/arduino-export/SmartSwitch/partitions.csv
+      - name: Compile Arduino sketch (stock default partition)
+        run: arduino-cli compile --fqbn esp32:esp32:esp32:PartitionScheme=default --output-dir /tmp/arduino-build /tmp/arduino-export/SmartSwitch
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SmartSwitch-ArduinoIDE-core-3.3.0
+          path: /tmp/arduino-export/SmartSwitch
+
+      - name: Package Arduino 3.3.0 binaries
+        run: |
+          mkdir -p dist-smart-switch
+          cp /tmp/arduino-build/SmartSwitch.ino.merged.bin dist-smart-switch/SmartSwitch-ESP32-Classic-0.1.0-dev.6-full.bin
+          cp /tmp/arduino-build/SmartSwitch.ino.bin dist-smart-switch/SmartSwitch-ESP32-Classic-0.1.0-dev.6-app.bin
+          cp SmartSwitch/README.md dist-smart-switch/
+          (cd dist-smart-switch && sha256sum *.bin > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smart-switch-esp32-classic-full-flash
+          path: dist-smart-switch/

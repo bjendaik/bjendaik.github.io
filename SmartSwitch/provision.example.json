@@ -1,0 +1,11 @@
+{
+  "wifi_ssid": "YOUR_WIFI",
+  "wifi_password": "YOUR_WIFI_PASSWORD",
+  "broker": "YOUR_EMQX_HOST",
+  "port": 8883,
+  "mqtt_username": "DEVICE_MQTT_USERNAME",
+  "mqtt_password": "DEVICE_MQTT_PASSWORD",
+  "ca_pem": "-----BEGIN CERTIFICATE-----\nREPLACE_WITH_TRUSTED_BROKER_CA_PEM\n-----END CERTIFICATE-----\n",
+  "topic_prefix": "luxpower/nhatoi",
+  "device_name": "Công tắc ESP32"
+}
