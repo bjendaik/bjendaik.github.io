@@ -27,9 +27,9 @@
 #endif
 
 constexpr int MAX_RELAYS=8, MAX_EVENTS=8, MAX_PACKET=6144;
-constexpr char VERSION[]="0.1.0-dev.4";
+constexpr char VERSION[]="0.1.0-dev.5";
 struct Relay {
-  bool configured=false, activeLow=true, on=false;
+  bool configured=false, activeLow=true, on=false, gpioReady=false;
   uint8_t pin=0, count=0;
   char name[65]={};
   ScheduleEvent events[MAX_EVENTS]={};
@@ -78,21 +78,46 @@ bool validHost(const String &s) {
   return true;
 }
 bool timeValid(){ return time(nullptr)>=1704067200; }
-void setRelay(Relay &r, bool on) {
-  if(!r.configured) return;
-  gpio_set_level((gpio_num_t)r.pin, on != r.activeLow);
-  r.on=on;
+bool setRelay(Relay &r, bool on) {
+  if(!r.configured||!r.gpioReady)return false;
+  const gpio_num_t pin=(gpio_num_t)r.pin;
+  const int level=relayOutputLevel(on,r.activeLow);
+  esp_err_t err=gpio_set_level(pin,level);
+  if(err!=ESP_OK){
+    Serial.printf("GPIO %u write error: %d\n",r.pin,(int)err);return false;
+  }
+  r.on=on; // Commanded state, not relay-contact feedback.
+  delayMicroseconds(30);
+  int actual=gpio_get_level(pin);
+  Serial.printf("GPIO %u | relay %s | expected %s | read %s%s\n",r.pin,on?"ON":"OFF",level?"HIGH":"LOW",actual?"HIGH":"LOW",actual==level?"":" | MISMATCH");
+  return actual==level;
 }
-void configurePin(Relay &r) {
-  // Preset output latch before changing direction. Hardware pull/driver
-  // must independently keep the relay off during reset and boot.
-  gpio_set_level((gpio_num_t)r.pin, r.activeLow);
-  gpio_set_direction((gpio_num_t)r.pin, GPIO_MODE_OUTPUT);
-  setRelay(r,false);
+bool configurePin(Relay &r) {
+  const gpio_num_t pin=(gpio_num_t)r.pin;
+  r.gpioReady=false;r.on=false;
+  // Disable the driver and preset the OFF latch before switching the IO mux.
+  // External pull/driver must also keep the load off at reset and boot.
+  if(gpio_set_direction(pin,GPIO_MODE_INPUT)!=ESP_OK||
+     gpio_set_level(pin,relayOutputLevel(false,r.activeLow))!=ESP_OK){
+    Serial.printf("GPIO %u preset failed\n",r.pin);return false;
+  }
+  gpio_config_t cfg={};
+  cfg.pin_bit_mask=1ULL<<r.pin;
+  cfg.mode=GPIO_MODE_INPUT_OUTPUT; // Push-pull output and pad readback.
+  cfg.pull_up_en=GPIO_PULLUP_DISABLE;
+  cfg.pull_down_en=GPIO_PULLDOWN_DISABLE;
+  cfg.intr_type=GPIO_INTR_DISABLE;
+  // gpio_config selects the GPIO function in IO MUX, unlike set_direction.
+  esp_err_t err=gpio_config(&cfg);
+  if(err!=ESP_OK){Serial.printf("GPIO %u config error: %d\n",r.pin,(int)err);return false;}
+  r.gpioReady=true;
+  return setRelay(r,false);
 }
 void disablePin(Relay &r) {
-  setRelay(r,false);
+  if(!r.configured)return;
+  if(r.gpioReady)setRelay(r,false);
   gpio_set_direction((gpio_num_t)r.pin,GPIO_MODE_INPUT);
+  r.gpioReady=false;
 }
 bool parseRelay(JsonObjectConst o, Relay &r) {
   if(o.isNull() || !o["gpio"].is<int>() || !o["active_low"].is<bool>() ||
@@ -114,7 +139,13 @@ bool parseRelay(JsonObjectConst o, Relay &r) {
 }
 void relayJson(JsonObject o, int i, const Relay &r, bool runtime) {
   o["id"]=i; o["name"]=r.name; o["gpio"]=r.pin; o["active_low"]=r.activeLow;
-  if(runtime)o["on"]=r.on;
+  if(runtime){
+    o["on"]=r.on;o["gpio_ready"]=r.gpioReady;
+    const int expected=relayOutputLevel(r.on,r.activeLow);
+    const int actual=r.gpioReady?gpio_get_level((gpio_num_t)r.pin):-1;
+    o["gpio_expected"]=expected;o["gpio_level"]=actual;
+    o["gpio_ok"]=r.gpioReady&&actual==expected;
+  }
   JsonArray a=JSON_ARRAY(o, "schedules");
   for(int j=0;j<r.count;j++){auto s=JSON_ADD_OBJECT(a);s["enabled"]=r.events[j].enabled;s["days"]=r.events[j].days;s["minute"]=r.events[j].minute;s["on"]=r.events[j].on;}
 }
@@ -252,7 +283,7 @@ String relayAction(const String &path,const char *body,int &code){
   int i=b["id"];if(i<0||i>=MAX_RELAYS){code=400;return "{\"error\":\"Invalid relay ID\"}";}
   if(path=="/api/switch/set"){
     if(!relays[i].configured||!b["on"].is<bool>()){code=400;return "{\"error\":\"Invalid relay or action\"}";}
-    setRelay(relays[i],b["on"].as<bool>());
+    if(!setRelay(relays[i],b["on"].as<bool>())){code=500;return "{\"error\":\"GPIO write or readback mismatch; inspect wiring and Serial log\"}";}
   }else{
     Relay next;
     if(path=="/api/switch/config"){
@@ -262,8 +293,12 @@ String relayAction(const String &path,const char *body,int &code){
     if(relays[i].configured&&relays[i].on&&next.configured&&(next.pin!=relays[i].pin||next.activeLow!=relays[i].activeLow)){code=409;return "{\"error\":\"Turn relay off before changing GPIO or polarity\"}";}
     if(!saveRelays(i,next)){Serial.printf("Relay save failed; NVS free entries: %u\n",(unsigned)prefs.freeEntries());code=500;return "{\"error\":\"Storage failed\"}";}
     bool samePin=relays[i].configured&&next.configured&&relays[i].pin==next.pin&&relays[i].activeLow==next.activeLow;
-    if(samePin)next.on=relays[i].on;else if(relays[i].configured)disablePin(relays[i]);
-    relays[i]=next;if(next.configured&&!samePin)configurePin(relays[i]);
+    if(samePin){next.on=relays[i].on;next.gpioReady=relays[i].gpioReady;}
+    else if(relays[i].configured)disablePin(relays[i]);
+    relays[i]=next;
+    if(next.configured&&(!samePin||!next.gpioReady)&&!configurePin(relays[i])){
+      code=500;return "{\"error\":\"Configuration saved but GPIO init/readback failed\"}";
+    }
   }
   code=200;return statusJson();
 }

@@ -12,6 +12,7 @@ inline bool matchesSchedule(const ScheduleEvent &s, int weekday, int minute) {
   return s.enabled && weekday >= 0 && weekday < 7 &&
     (s.days & (1u << weekday)) && s.minute == minute;
 }
+inline bool relayOutputLevel(bool on, bool activeLow) { return on != activeLow; }
 inline bool allowedPin(int pin) {
   switch (pin) {
     // Avoid flash, strap, UART, input-only and possible WROVER PSRAM pins.

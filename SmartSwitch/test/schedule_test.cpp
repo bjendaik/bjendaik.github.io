@@ -2,6 +2,8 @@
 #include <initializer_list>
 #include <cassert>
 int main(){
+  assert(relayOutputLevel(true,false)&&!relayOutputLevel(false,false));
+  assert(!relayOutputLevel(true,true)&&relayOutputLevel(false,true));
   assert(allowedPin(23)&&allowedPin(32));
   for(int x:{0,2,4,5,6,12,15,16,17,34,39})assert(!allowedPin(x));
   ScheduleEvent on{true,2,360,true}, off{true,2,1080,false};

@@ -1,4 +1,4 @@
-# Solar Cloud · Smart Switch 0.1.0-dev.4
+# Solar Cloud · Smart Switch 0.1.0-dev.5
 
 Firmware mới độc lập dành cho ESP32 Classic (board PlatformIO esp32dev, flash 4 MB; không phải ESP32-S3). **Bản thử nghiệm, chưa kiểm chứng trên phần cứng.**
 
@@ -33,6 +33,13 @@ Firmware mới độc lập dành cho ESP32 Classic (board PlatformIO esp32dev, 
 - Lưu cấu hình để khởi động lại sang Wi-Fi router. Nếu đã lưu cấu hình thì có thể chọn **Thoát AP, dùng cấu hình đã lưu**. Khi khởi động lại tất cả relay về OFF. Cấu hình và lịch giữ nguyên. Nếu Wi-Fi không kết nối được trong 30 giây, AP mở lại.
 - Đăng nhập website bản tích hợp và chọn thiết bị Công tắc. Chức năng điều khiển từ xa cần Internet và MQTT.
 - Tùy chọn dự phòng qua USB: `provision.py` và `provision.example.json` vẫn tương thích; `INFO` xem trạng thái, `RESET_NETWORK` xóa cấu hình mạng và khởi động lại (giữ relay/lịch).
+
+## DEV.5: kiểm tra đầu ra GPIO
+
+- Cấu hình đầy đủ GPIO bằng gpio_config ở cả Core 2.x và 3.x, đặt latch OFF trước khi kích hoạt driver. Bật input readback cùng output để đọc lại mức logic của chân.
+- NVS mặc định không đổi so với DEV.4: không cần CSV, cấu hình relay/lịch không đổi.
+- AP hiện mức logic đọc lại của GPIO. Serial Monitor 115200 ghi GPIO, ON/OFF, mức mong đợi và mức đọc được; lỗi khởi tạo/đọc lệch không được báo HTTP thành công.
+- Đo không tải GPIO23 so với GND. Active HIGH: Bật khoảng 3,3 V/Tắt 0 V; active LOW ngược lại. Readback chỉ là mức logic digital ở chân, không xác nhận điện áp analog chính xác hay tiếp điểm relay.
 
 ## GPIO và an toàn
 
