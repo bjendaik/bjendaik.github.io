@@ -1,5 +1,7 @@
 #include <Arduino.h>
 #include <WiFi.h>
+#include <WebServer.h>
+#include <sys/time.h>
 #include <Preferences.h>
 #include <ArduinoJson.h>
 #include <mqtt_client.h>
@@ -10,6 +12,7 @@
 #include <time.h>
 #include <atomic>
 #include "schedule.h"
+#include "ap_dashboard.h"
 
 #if ARDUINOJSON_VERSION_MAJOR >= 7
 #define JSON_DOC(name, cap) JsonDocument name
@@ -24,7 +27,7 @@
 #endif
 
 constexpr int MAX_RELAYS=8, MAX_EVENTS=8, MAX_PACKET=6144;
-constexpr char VERSION[]="0.1.0-dev.2";
+constexpr char VERSION[]="0.1.0-dev.3";
 struct Relay {
   bool configured=false, activeLow=true, on=false;
   uint8_t pin=0, count=0;
@@ -45,6 +48,11 @@ int64_t lastMinute=-1;
 struct Incoming { uint32_t epoch; char *data; };
 struct Seen { String id; uint32_t expiry=0; };
 Seen seen[64];
+WebServer apServer(80);
+bool apMode=false, storageReady=false;
+String apToken, apSsid;
+uint32_t apRestartAt=0, bootPressedAt=0, wifiLostAt=0;
+void startAP();
 
 bool validId(const String &s, size_t max=80) {
   if (!s.length() || s.length()>max) return false;
@@ -150,6 +158,7 @@ void processSerial(){
     if(c=='\n'){
       if(!overflow&&line.length()){
         if(line=="INFO"){Serial.printf("ID: %s | %s | MQTT: %s | time: %s\n",deviceId.c_str(),VERSION,ready?"online":"offline",timeValid()?"synced":"unsynced");}
+        else if(line=="AP"){startAP();}
         else if(!provisioned){JSON_DOC(doc, 20000);if(!deserializeJson(doc,line)&&loadNetwork(doc.as<JsonObjectConst>())&&prefs.putBytes("network",line.c_str(),line.length())==line.length()){Serial.println("SAVED; rebooting.");delay(100);ESP.restart();}else Serial.println("Invalid configuration or storage failure.");}
         else if(line=="RESET_NETWORK"){for(auto &r:relays)if(r.configured)setRelay(r,false);prefs.remove("network");Serial.println("Network config cleared; rebooting.");delay(100);ESP.restart();}
         else Serial.println("Already provisioned. Use INFO or RESET_NETWORK via USB.");
@@ -225,7 +234,7 @@ void response(const String &client,const String &id,int status, const String &bo
   }
 }
 String statusJson(){
-  JSON_DOC(d, 24576);d["device_id"]=deviceId;d["device_name"]=deviceName;d["device_type"]="smart_switch";d["version"]=VERSION;d["uptime_ms"]=millis();d["time_valid"]=timeValid();d["timezone"]="Asia/Ho_Chi_Minh";auto a=JSON_ARRAY(d, "relays");
+  JSON_DOC(d, 24576);d["device_id"]=deviceId;d["device_name"]=deviceName.length()?deviceName:"Smart Switch";d["device_type"]="smart_switch";d["version"]=VERSION;d["uptime_ms"]=millis();d["time_valid"]=timeValid();d["timezone"]="Asia/Ho_Chi_Minh";auto a=JSON_ARRAY(d, "relays");
   for(int i=0;i<MAX_RELAYS;i++)if(relays[i].configured)relayJson(JSON_ADD_OBJECT(a),i,relays[i],true);
   String s;serializeJson(d,s);return s;
 }
@@ -235,6 +244,28 @@ bool reserveRequest(const String &id,uint32_t exp){
   for(auto &v:seen)if(v.id==id)return false;
   for(auto &v:seen)if(!v.id.length()){v.id=id;v.expiry=exp;return true;}
   return false;
+}
+String relayAction(const String &path,const char *body,int &code){
+  if(path!="/api/switch/set"&&path!="/api/switch/config"&&path!="/api/switch/remove"){code=404;return "{\"error\":\"Unsupported API\"}";}
+  JSON_DOC(b, 10000);
+  if(deserializeJson(b,body)||!b["id"].is<int>()){code=400;return "{\"error\":\"Invalid payload\"}";}
+  int i=b["id"];if(i<0||i>=MAX_RELAYS){code=400;return "{\"error\":\"Invalid relay ID\"}";}
+  if(path=="/api/switch/set"){
+    if(!relays[i].configured||!b["on"].is<bool>()){code=400;return "{\"error\":\"Invalid relay or action\"}";}
+    setRelay(relays[i],b["on"].as<bool>());
+  }else{
+    Relay next;
+    if(path=="/api/switch/config"){
+      if(!parseRelay(b.as<JsonObjectConst>(),next)){code=400;return "{\"error\":\"Invalid GPIO/name/schedules or conflicting schedule\"}";}
+      for(int j=0;j<MAX_RELAYS;j++)if(j!=i&&relays[j].configured&&relays[j].pin==next.pin){code=409;return "{\"error\":\"GPIO already assigned\"}";}
+    }
+    if(relays[i].configured&&relays[i].on&&next.configured&&(next.pin!=relays[i].pin||next.activeLow!=relays[i].activeLow)){code=409;return "{\"error\":\"Turn relay off before changing GPIO or polarity\"}";}
+    if(!saveRelays(i,next)){code=500;return "{\"error\":\"Storage failed\"}";}
+    bool samePin=relays[i].configured&&next.configured&&relays[i].pin==next.pin&&relays[i].activeLow==next.activeLow;
+    if(samePin)next.on=relays[i].on;else if(relays[i].configured)disablePin(relays[i]);
+    relays[i]=next;if(next.configured&&!samePin)configurePin(relays[i]);
+  }
+  code=200;return statusJson();
 }
 void processRequest(const char *payload){
   JSON_DOC(d, 12000);if(deserializeJson(d,payload))return;
@@ -248,46 +279,162 @@ void processRequest(const char *payload){
   if(method=="GET"&&path=="/api/status"){response(client,id,200,statusJson());return;}
   if(method!="POST"||(path!="/api/switch/set"&&path!="/api/switch/config"&&path!="/api/switch/remove")){response(client,id,404,"{\"error\":\"Unsupported API\"}");return;}
   if(!reserveRequest(client+"_"+id,exp)){response(client,id,409,"{\"error\":\"Duplicate or busy; read state again\"}");return;}
-  JSON_DOC(b, 10000);const char *body=d["body"]|"";
-  if(deserializeJson(b,body)||!b["id"].is<int>()){response(client,id,400,"{\"error\":\"Invalid payload\"}");return;}
-  int i=b["id"];if(i<0||i>=MAX_RELAYS){response(client,id,400,"{\"error\":\"Invalid relay ID\"}");return;}
-  if(path=="/api/switch/set"){
-    if(!relays[i].configured||!b["on"].is<bool>()){response(client,id,400,"{\"error\":\"Invalid relay or action\"}");return;}
-    setRelay(relays[i],b["on"].as<bool>());
-  }else{
-    Relay next;
-    if(path=="/api/switch/config"){
-      if(!parseRelay(b.as<JsonObjectConst>(),next)){response(client,id,400,"{\"error\":\"Invalid GPIO/name/schedules or conflicting schedule\"}");return;}
-      for(int j=0;j<MAX_RELAYS;j++)if(j!=i&&relays[j].configured&&relays[j].pin==next.pin){response(client,id,409,"{\"error\":\"GPIO already assigned\"}");return;}
-    }
-    if(relays[i].configured&&relays[i].on&&next.configured&&(next.pin!=relays[i].pin||next.activeLow!=relays[i].activeLow)){response(client,id,409,"{\"error\":\"Turn relay off before changing GPIO or polarity\"}");return;}
-    if(!saveRelays(i,next)){response(client,id,500,"{\"error\":\"Storage failed\"}");return;}
-    bool samePin=relays[i].configured&&next.configured&&relays[i].pin==next.pin&&relays[i].activeLow==next.activeLow;
-    if(samePin)next.on=relays[i].on;else if(relays[i].configured)disablePin(relays[i]);
-    relays[i]=next;if(next.configured&&!samePin)configurePin(relays[i]);
-  }
-  response(client,id,200,statusJson());
+  int code=500;String result=relayAction(path,d["body"]|"",code);
+  response(client,id,code,result);
 }
+
 void runSchedules(){
   if(!timeValid())return;
   time_t t=time(nullptr);if(!advanceMinute(lastMinute,(int64_t)t/60))return;
   tm local;localtime_r(&t,&local);
   for(auto &r:relays)if(r.configured)for(int i=0;i<r.count;i++)if(matchesSchedule(r.events[i],local.tm_wday,local.tm_hour*60+local.tm_min))setRelay(r,r.events[i].on);
 }
+String randomToken(){
+  char n[33];snprintf(n,sizeof(n),"%08lx%08lx%08lx%08lx",(unsigned long)esp_random(),(unsigned long)esp_random(),(unsigned long)esp_random(),(unsigned long)esp_random());return String(n);
+}
+String escapeHtml(const String &value){
+  String out=value;out.replace("&","&amp;");out.replace("<","&lt;");out.replace(">","&gt;");out.replace("\"","&quot;");out.replace("'","&#39;");return out;
+}
+void apSend(int code,const char *type,const String &body){
+  apServer.sendHeader("Cache-Control","no-store");
+  apServer.sendHeader("X-Frame-Options","DENY");
+  apServer.sendHeader("X-Content-Type-Options","nosniff");
+  apServer.sendHeader("Referrer-Policy","no-referrer");
+  apServer.send(code,type,body);
+}
+bool apAuthorized(){
+  if(apServer.header("X-SmartSwitch-Token")==apToken)return true;
+  apSend(403,"application/json","{\"error\":\"Invalid AP token; reload the page\"}");return false;
+}
+String settingsPage(){
+  String h=R"SSSET(<!doctype html><html lang="vi"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Cài đặt Smart Switch</title><style>
+  *{box-sizing:border-box}body{font:16px system-ui;background:#10151a;color:#e5edf4;margin:0}main{max-width:580px;margin:auto;padding:20px}a{color:#efc979}form{background:#1b232d;border-radius:14px;padding:18px;margin:16px 0}label{display:block;margin-top:14px}input,textarea,button{font:inherit;width:100%;background:#10151a;color:#e5edf4;border:1px solid #516075;border-radius:8px;padding:10px;margin:6px 0}textarea{min-height:100px}button{background:#efc979;color:#10151a;font-weight:bold;cursor:pointer}input[type=checkbox]{width:auto}p,small{color:#b5c0cd}h1{font-size:25px}
+  </style><main><a href="/">← Điều khiển relay</a><h1>Cài Wi-Fi và MQTT</h1><p>Không bắt buộc. Bạn có thể dùng đầy đủ relay và lịch ngay ở AP. Lưu mạng sẽ khởi động lại ESP32 và tắt các relay.</p><form method="post" action="/settings/save">)SSSET";
+  h+="<input type='hidden' name='token' value='"+apToken+"'>";
+  h+="<label>Tên thiết bị<input name='device_name' maxlength='64' required value='"+escapeHtml(deviceName.length()?deviceName:"Smart Switch")+"'></label>";
+  h+="<label>Wi-Fi SSID<input name='wifi_ssid' maxlength='32' required value='"+escapeHtml(wifiSsid)+"'></label>";
+  h+="<label>Mật khẩu Wi-Fi<input name='wifi_password' type='password' maxlength='64' autocomplete='new-password'></label><label><input name='open_wifi' type='checkbox' value='1'> Wi-Fi không mật khẩu</label>";
+  h+="<label>MQTT broker (TLS)<input name='broker' required maxlength='253' value='"+escapeHtml(broker)+"'></label>";
+  h+="<label>Cổng MQTT<input name='port' type='number' min='1' max='65535' required value='"+String(port)+"'></label>";
+  h+="<label>Topic prefix<input name='topic_prefix' required maxlength='100' value='"+escapeHtml(prefix.length()?prefix:"luxpower/nhatoi")+"'></label>";
+  h+="<label>MQTT username<input name='mqtt_username' required maxlength='128' value='"+escapeHtml(mqttUser)+"'></label>";
+  h+="<label>MQTT password<input name='mqtt_password' type='password' maxlength='256' autocomplete='new-password'></label>";
+  h+="<label>CA PEM<textarea name='ca_pem' maxlength='12000' placeholder='-----BEGIN CERTIFICATE-----'></textarea></label>";
+  h+="<small>Mật khẩu và CA để trống sẽ giữ cấu hình đã lưu; Wi-Fi mở phải chọn ô bên trên. Lần đầu cần nhập mật khẩu MQTT và CA hợp lệ.</small><button type='submit'>Lưu và chuyển sang Wi-Fi</button></form>";
+  if(provisioned)h+="<form method='post' action='/settings/restart'><input type='hidden' name='token' value='"+apToken+"'><button>Thoát AP, dùng cấu hình đã lưu</button></form>";
+  return h+"</main></html>";
+}
+void saveAPNetwork(){
+  if(apServer.arg("token")!=apToken){apSend(403,"text/plain","Invalid AP token");return;}
+  if(apRestartAt){apSend(409,"text/plain","Restart pending");return;}
+  JSON_DOC(d,20000);
+  d["wifi_ssid"]=apServer.arg("wifi_ssid");
+  d["wifi_password"]=apServer.hasArg("open_wifi")?String(""):(apServer.arg("wifi_password").length()?apServer.arg("wifi_password"):wifiPass);
+  d["broker"]=apServer.arg("broker");d["port"]=apServer.arg("port").toInt();
+  d["mqtt_username"]=apServer.arg("mqtt_username");
+  d["mqtt_password"]=apServer.arg("mqtt_password").length()?apServer.arg("mqtt_password"):mqttPass;
+  d["ca_pem"]=apServer.arg("ca_pem").length()?apServer.arg("ca_pem"):ca;
+  d["topic_prefix"]=apServer.arg("topic_prefix");d["device_name"]=apServer.arg("device_name");
+  String json;
+  if(d.overflowed()||!serializeJson(d,json)||json.length()>18000){apSend(400,"text/plain","Invalid configuration size");return;}
+  String previous=readBlob("network",18000);
+  if(!loadNetwork(d.as<JsonObjectConst>())){apSend(400,"text/html; charset=utf-8","<meta charset='utf-8'>Cấu hình không hợp lệ. <a href='/settings'>Quay lại</a>");return;}
+  if(prefs.putBytes("network",json.c_str(),json.length())!=json.length()){
+    d.clear();
+    if(previous.length()&&!deserializeJson(d,previous))loadNetwork(d.as<JsonObjectConst>());
+    else {wifiSsid="";wifiPass="";broker="";mqttUser="";mqttPass="";ca="";prefix="";deviceName="";port=8883;}
+    apSend(500,"text/plain","Storage failed");return;
+  }
+  apSend(200,"text/html; charset=utf-8","<meta charset='utf-8'>Đã lưu. ESP32 sẽ khởi động lại, relay về OFF và thử kết nối Wi-Fi.");apRestartAt=millis()+1500;
+}
+void handleAPAction(){
+  if(!apAuthorized())return;
+  if(apRestartAt){apSend(409,"application/json","{\"error\":\"Restart pending\"}");return;}
+  String body=apServer.arg("plain");
+  if(body.length()>MAX_PACKET){apSend(413,"application/json","{\"error\":\"Payload too large\"}");return;}
+  int code=500;String result=relayAction(apServer.uri(),body.c_str(),code);apSend(code,"application/json",result);
+}
+void handleAPTime(){
+  if(!apAuthorized())return;
+  JSON_DOC(d,256);String body=apServer.arg("plain");
+  if(body.length()>128||deserializeJson(d,body)||!d["epoch"].is<uint32_t>()){apSend(400,"application/json","{\"error\":\"Invalid time\"}");return;}
+  uint32_t epoch=d["epoch"];
+  if(epoch<1704067200UL||epoch>2147483647UL){apSend(400,"application/json","{\"error\":\"Invalid time\"}");return;}
+  timeval tv={};tv.tv_sec=(time_t)epoch;
+  if(settimeofday(&tv,nullptr)!=0){apSend(500,"application/json","{\"error\":\"Clock failed\"}");return;}
+  // Keep prior high-water mark on backward corrections to avoid duplicate events.
+  if(lastMinute<(int64_t)epoch/60)lastMinute=(int64_t)epoch/60;
+  apSend(200,"application/json",statusJson());
+}
+void startAP(){
+  if(apMode)return;
+  apMode=true;
+  if(mqtt){
+    if(connected.load())esp_mqtt_client_publish(mqtt,availabilityTopic.c_str(),lwt.c_str(),lwt.length(),1,true);
+    esp_mqtt_client_stop(mqtt);esp_mqtt_client_destroy(mqtt);mqtt=nullptr;
+  }
+  connected.store(false);ready=false;
+  Incoming item;while(requests&&xQueueReceive(requests,&item,0)==pdTRUE)free(item.data);
+  WiFi.persistent(false);WiFi.disconnect(true,false);WiFi.mode(WIFI_AP);
+  apSsid="SmartSwitch-"+deviceId.substring(deviceId.length()-6);
+  String password=prefs.getString("ap_pass","");
+  if(password.length()<8||password.length()>63){
+    password=randomToken().substring(0,12);
+    if(prefs.putString("ap_pass",password)!=password.length()){Serial.println("AP password storage failed; AP not started.");return;}
+  }
+  apToken=randomToken();
+  IPAddress ip(192,168,4,1),mask(255,255,255,0);
+  if(!WiFi.softAPConfig(ip,ip,mask)||!WiFi.softAP(apSsid.c_str(),password.c_str(),1,0,2)){
+    Serial.println("Unable to start AP.");return;
+  }
+  static const char *headers[]={"X-SmartSwitch-Token"};apServer.collectHeaders(headers,1);
+  apServer.on("/",HTTP_GET,[](){
+    String html(AP_DASHBOARD_HTML);
+    html.replace("<head>","<head><script>window.LUX_REMOTE={deviceId:'"+deviceId+"'};window.SolarCloud={active:()=>true};const originalFetch=window.fetch.bind(window);window.fetch=(path,opt={})=>{const headers=new Headers(opt.headers||{});headers.set('X-SmartSwitch-Token','"+apToken+"');return originalFetch(path,{...opt,headers});};</script>");
+    apSend(200,"text/html; charset=utf-8",html);
+  });
+  apServer.on("/api/status",HTTP_GET,[](){if(apAuthorized())apSend(200,"application/json",statusJson());});
+  apServer.on("/api/switch/set",HTTP_POST,handleAPAction);
+  apServer.on("/api/switch/config",HTTP_POST,handleAPAction);
+  apServer.on("/api/switch/remove",HTTP_POST,handleAPAction);
+  apServer.on("/api/time",HTTP_POST,handleAPTime);
+  apServer.on("/settings",HTTP_GET,[](){apSend(200,"text/html; charset=utf-8",settingsPage());});
+  apServer.on("/settings/save",HTTP_POST,saveAPNetwork);
+  apServer.on("/settings/restart",HTTP_POST,[](){
+    if(apServer.arg("token")!=apToken||!provisioned){apSend(403,"text/plain","Invalid request");return;}
+    apSend(200,"text/html; charset=utf-8","<meta charset='utf-8'>Đang khởi động lại, relay về OFF.");apRestartAt=millis()+1500;
+  });
+  apServer.onNotFound([](){apSend(404,"text/plain","Open http://192.168.4.1/");});
+  apServer.begin();
+  Serial.printf("\nAP Wi-Fi: %s\nAP password: %s\nOpen http://192.168.4.1/\n",apSsid.c_str(),password.c_str());
+}
+
 void setup(){
-  Serial.begin(115200);requests=xQueueCreate(6,sizeof(Incoming));
+  Serial.begin(115200);pinMode(0,INPUT_PULLUP);setenv("TZ","ICT-7",1);tzset();requests=xQueueCreate(6,sizeof(Incoming));
   uint64_t mac=ESP.getEfuseMac();char id[32];snprintf(id,sizeof(id),"switch_%012llx",(unsigned long long)(mac&0xffffffffffffULL));deviceId=id;
   if(!prefs.begin("switch",false,"switch_nvs")||!requests){Serial.println("Storage or queue failure.");return;}
-  loadRelays();String network=readBlob("network",18000);
+  storageReady=true;loadRelays();String network=readBlob("network",18000);
   JSON_DOC(d, 20000);provisioned=network.length()&&!deserializeJson(d,network)&&loadNetwork(d.as<JsonObjectConst>());
   Serial.printf("Smart Switch %s | %s\n",VERSION,deviceId.c_str());
-  if(!provisioned){Serial.println("Send one-line provisioning JSON over USB.");return;}
+  if(!provisioned){startAP();return;}
   rootTopic=prefix+"/"+deviceId;requestTopic=rootTopic+"/rpc/request";availabilityTopic=rootTopic+"/availability";lwt="{\"device_id\":\""+deviceId+"\",\"online\":false}";
   WiFi.persistent(false);WiFi.mode(WIFI_STA);WiFi.setAutoReconnect(true);WiFi.begin(wifiSsid.c_str(),wifiPass.c_str());
   configTzTime("ICT-7","pool.ntp.org","time.google.com");
 }
 void loop(){
+  if(!storageReady){delay(100);return;}
   processSerial();runSchedules();
+  if(apMode){
+    apServer.handleClient();
+    if(apRestartAt&&(int32_t)(millis()-apRestartAt)>=0)ESP.restart();
+    delay(5);return;
+  }
+  if(digitalRead(0)==LOW){if(!bootPressedAt)bootPressedAt=millis();else if(millis()-bootPressedAt>=5000){startAP();return;}}
+  else bootPressedAt=0;
+  if(WiFi.status()!=WL_CONNECTED){
+    if(!wifiLostAt)wifiLostAt=millis();
+    else if(millis()-wifiLostAt>=30000){startAP();return;}
+  }else wifiLostAt=0;
   if(provisioned){
     static uint32_t lastTry=0;
     if(!mqtt&&WiFi.status()==WL_CONNECTED&&timeValid()&&(lastTry==0||millis()-lastTry>=5000)){lastTry=millis();startMqtt();}

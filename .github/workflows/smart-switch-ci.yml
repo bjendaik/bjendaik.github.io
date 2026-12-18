@@ -18,13 +18,14 @@ jobs:
       - run: g++ -std=c++11 -Wall -Wextra -Werror SmartSwitch/test/schedule_test.cpp -o /tmp/switch-test && /tmp/switch-test
       - run: python build-cloud.py && git diff --exit-code -- index.html
       - run: node --check cloud.js
+      - run: python SmartSwitch/generate_ap_ui.py && git diff --exit-code -- SmartSwitch/src/ap_dashboard.h
       - run: pip install platformio
       - run: pio run -d SmartSwitch
       - name: Create factory flash image
         run: |
           mkdir -p dist-smart-switch
           python "$HOME/.platformio/packages/tool-esptoolpy/esptool.py" --chip esp32 merge_bin \
-            -o dist-smart-switch/SmartSwitch-ESP32-Classic-0.1.0-dev.2-full.bin \
+            -o dist-smart-switch/SmartSwitch-ESP32-Classic-0.1.0-dev.3-full.bin \
             --flash_mode dio --flash_freq 40m --flash_size 4MB \
             0x1000 SmartSwitch/.pio/build/esp32dev/bootloader.bin \
             0x8000 SmartSwitch/.pio/build/esp32dev/partitions.bin \
