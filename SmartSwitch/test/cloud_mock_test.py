@@ -21,7 +21,7 @@ MOCK = r"""<script>
  const calls = []; window.__mock = {calls,relays};
  function state(id) {
    return {...dev[id], uptime_ms:Math.floor(performance.now()+5000),time_valid:true,timezone:'Asia/Ho_Chi_Minh',
-     ...(id==='switch_test'?{relays:relays.map(r=>({...r,gpio_ready:true,gpio_level:Number(r.on!==r.active_low),gpio_expected:Number(r.on!==r.active_low),gpio_ok:true}))}:{})};
+     ...(id==='switch_test'?{relays:relays.map(r=>({...r,gpio_ready:true,gpio_level:Number(r.on!==r.active_low),gpio_expected:Number(r.on!==r.active_low),gpio_ok:true,cooldown_ms:r.changedAt===undefined?0:Math.max(0,Math.min(1000,r.changedAt+1000-performance.now()))}))}:{})};
  }
  window.mqtt={connect(url, options){
   const events={}, emit=(k,...args)=>events[k]?.(...args);
@@ -49,7 +49,7 @@ MOCK = r"""<script>
         const i=relays.findIndex(r=>r.id===b.id);
         if(c.path==='/api/switch/config'){
           const next={...b,on:i>=0?relays[i].on:false};if(i<0)relays.push(next);else relays[i]=next;
-        }else if(c.path==='/api/switch/set'&&i>=0)relays[i].on=b.on;
+        }else if(c.path==='/api/switch/set'&&i>=0){if(relays[i].on!==b.on&&relays[i].changedAt!==undefined&&performance.now()-relays[i].changedAt<1000)code=429;else if(relays[i].on!==b.on){relays[i].on=b.on;relays[i].changedAt=performance.now();}}
         else if(c.path==='/api/switch/remove'&&i>=0)relays.splice(i,1);
         else code=400;
         data=code===200?state(id):{error:'invalid mock operation'};
@@ -107,10 +107,14 @@ with sync_playwright() as pw:
     page.wait_for_timeout(120)
     frame.get_by_role("button", name="Bật Đèn thử").click()
     expect(frame.locator(".state")).to_have_text("ĐANG BẬT")
+    expect(frame.get_by_role("button",name="Tắt Đèn thử")).to_be_disabled()
+    expect(frame.get_by_role("button",name="Tắt Đèn thử")).to_be_enabled(timeout=2000)
     expect(frame.locator(".card")).to_contain_text("Đọc chân GPIO: HIGH")
     page.wait_for_timeout(120)
     frame.get_by_role("button", name="Tắt Đèn thử").click()
     expect(frame.locator(".state")).to_have_text("ĐANG TẮT")
+    expect(frame.get_by_role("button",name="Bật Đèn thử")).to_be_disabled()
+    expect(frame.get_by_role("button",name="Bật Đèn thử")).to_be_enabled(timeout=2000)
     expect(frame.locator(".card")).to_contain_text("Đọc chân GPIO: LOW")
     page.wait_for_timeout(120)
     frame.get_by_role("button", name="Cài đặt", exact=True).click()

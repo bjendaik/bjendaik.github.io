@@ -22,18 +22,19 @@ static const char AP_DASHBOARD_HTML[] PROGMEM = R"SSAPHTML(<!doctype html>
 <script>
 (()=>{'use strict';
 const $=id=>document.getElementById(id), id=window.LUX_REMOTE.deviceId, pins=[13,14,18,19,21,22,23,25,26,27,32,33],days=['CN','T2','T3','T4','T5','T6','T7'];
-let relays=[],editId=null,loaded=false,busy=false,reading=false,timer=null,alive=true;
+let relays=[],editId=null,loaded=false,busy=false,reading=false,timer=null,cooldownTimer=null,alive=true;
 const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n};
 function showStatus(text,error=false){$('status').textContent=text;$('status').dataset.error=String(error)}
 const timeText=n=>String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0');
 const daysText=m=>m===127?'Hằng ngày':days.filter((_,i)=>m&(1<<i)).join(' · ');
-function updateButtons(){$('syncClock').disabled=busy||!loaded||editId!==null;$('add').disabled=busy||!loaded||relays.length>=8||editId!==null;$('save').disabled=busy;$('delete').disabled=busy;$('cancel').disabled=busy;$('addEvent').disabled=busy||$('events').children.length>=8;for(const b of $('relays').querySelectorAll('button'))b.disabled=busy||editId!==null;}
+function updateButtons(){$('syncClock').disabled=busy||!loaded||editId!==null;clearTimeout(cooldownTimer);$('add').disabled=busy||!loaded||relays.length>=8||editId!==null;$('save').disabled=busy;$('delete').disabled=busy;$('cancel').disabled=busy;$('addEvent').disabled=busy||$('events').children.length>=8;let next=Infinity;const now=performance.now();for(const b of $('relays').querySelectorAll('button')){const r=b.dataset.relay!==undefined?relays.find(r=>String(r.id)===b.dataset.relay):null;const remaining=r?Math.max(0,(r.cooldownUntil||0)-now):0;b.disabled=busy||editId!==null||remaining>0;if(remaining>0)next=Math.min(next,remaining);}if(Number.isFinite(next))cooldownTimer=setTimeout(updateButtons,Math.ceil(next)+5);}
+
 function render(){
  const f=document.createDocumentFragment();
  for(const r of relays){
   const card=el('article',undefined,'card'),head=el('div',undefined,'row'),left=el('div');
   left.append(el('h2',r.name,'relay-name'),el('small','GPIO '+r.gpio+' · Kích '+(r.active_low?'LOW':'HIGH')));
-  const power=el('button',r.on?'Tắt':'Bật','power'+(r.on?' on':''));power.type='button';power.setAttribute('aria-label',(r.on?'Tắt ':'Bật ')+r.name);power.onclick=()=>write('/api/switch/set',{id:r.id,on:!r.on},'Đã cập nhật relay.');head.append(left,power);card.append(head,el('div',r.on?'ĐANG BẬT':'ĐANG TẮT','state'+(r.on?' on':'')));
+  const power=el('button',r.on?'Tắt':'Bật','power'+(r.on?' on':''));power.type='button';power.dataset.relay=String(r.id);power.setAttribute('aria-label',(r.on?'Tắt ':'Bật ')+r.name);power.onclick=()=>write('/api/switch/set',{id:r.id,on:!r.on},'Đã cập nhật relay.');head.append(left,power);card.append(head,el('div',r.on?'ĐANG BẬT':'ĐANG TẮT','state'+(r.on?' on':'')));
   if(r.gpio_ready===false)card.append(el('p','Lỗi khởi tạo GPIO; xem Serial Monitor.','muted'));
   else if(r.gpio_level===0||r.gpio_level===1)card.append(el('p','Đọc chân GPIO: '+(r.gpio_level===1?'HIGH (≈3,3 V)':'LOW (≈0 V)')+(r.gpio_ok?'':' · Mức đọc không khớp lệnh!'),'muted'));
   const box=el('div',undefined,'schedule-summary');box.append(el('small','Lịch hẹn giờ'));
@@ -43,8 +44,8 @@ function render(){
  }
  $('relays').replaceChildren(f);$('empty').hidden=!loaded||relays.length>0;updateButtons();
 }
-function apply(s){if(s.device_id!==id||s.device_type!=='smart_switch'||!Array.isArray(s.relays))throw Error('Phản hồi sai thiết bị.');relays=s.relays.slice().sort((a,b)=>a.id-b.id);loaded=true;$('deviceInfo').textContent=(s.device_name||'ESP32 Classic')+' · '+(s.version||'')+' · '+(s.time_valid?'Đã đồng bộ giờ':'Chưa đồng bộ giờ; lịch chưa chạy');render();}
-async function api(path,body){const r=await fetch(path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});if(!r.ok){throw Error('Thiết bị từ chối yêu cầu ('+r.status+'). Kiểm tra GPIO, dữ liệu hoặc lịch trùng.')}return r.json()}
+function apply(s){if(s.device_id!==id||s.device_type!=='smart_switch'||!Array.isArray(s.relays))throw Error('Phản hồi sai thiết bị.');relays=s.relays.map(r=>({...r,cooldownUntil:performance.now()+Math.max(0,Math.min(1000,Number(r.cooldown_ms)||0))})).sort((a,b)=>a.id-b.id);loaded=true;$('deviceInfo').textContent=(s.device_name||'ESP32 Classic')+' · '+(s.version||'')+' · '+(s.time_valid?'Đã đồng bộ giờ':'Chưa đồng bộ giờ; lịch chưa chạy');render();}
+async function api(path,body){const r=await fetch(path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});if(r.status===429)throw Error('Thao tác quá nhanh. Chờ ít nhất 1 giây giữa hai lần đóng/ngắt.');if(!r.ok){throw Error('Thiết bị từ chối yêu cầu ('+r.status+'). Kiểm tra GPIO, dữ liệu hoặc lịch trùng.')}return r.json()}
 async function read(quiet=false){
  if(!alive||busy||reading||!parent.SolarCloud.active(id))return;
  reading=true;try{apply(await api('/api/status'));if(!quiet)showStatus('Đã kết nối · chỉ đọc thiết bị đang mở.');}
@@ -83,7 +84,7 @@ $('form').onsubmit=e=>{
  write('/api/switch/config',{id:editId,name,gpio:Number($('gpio').value),active_low:$('polarity').value==='low',schedules},'Đã lưu cài đặt relay.')
 };
 window.addEventListener('solarcloud:visibility',()=>{if(parent.SolarCloud.active(id))read(true);});
-window.addEventListener('pagehide',()=>{alive=false;clearInterval(timer)});
+window.addEventListener('pagehide',()=>{alive=false;clearInterval(timer);clearTimeout(cooldownTimer)});
 
 $('syncClock').onclick=()=>write('/api/time',{epoch:Math.floor(Date.now()/1000)},'Đã đồng bộ giờ điện thoại.');
 read();plan();

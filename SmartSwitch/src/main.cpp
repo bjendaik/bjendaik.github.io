@@ -6,6 +6,7 @@
 #include <ArduinoJson.h>
 #include <mqtt_client.h>
 #include <esp_crt_bundle.h>
+#include <esp_timer.h>
 #include <esp_system.h>
 #include <esp_arduino_version.h>
 #include <mbedtls/base64.h>
@@ -30,6 +31,8 @@ constexpr char VERSION[]="0.1.0-dev.7";
 struct Relay {
   bool configured=false, activeLow=true, on=false, gpioReady=false;
   uint8_t pin=0, count=0;
+  uint64_t lastChangeMs=0;
+  bool pendingSchedule=false, pendingOn=false;
   char name[65]={};
   ScheduleEvent events[MAX_EVENTS]={};
 };
@@ -80,6 +83,7 @@ bool validHost(const String &s) {
   return true;
 }
 bool timeValid(){ return time(nullptr)>=1704067200; }
+bool relayCooling(const Relay &r){return relayCooldownMs((uint64_t)(esp_timer_get_time()/1000),r.lastChangeMs)>0;}
 bool setRelay(Relay &r, bool on) {
   if(!r.configured||!r.gpioReady)return false;
   const gpio_num_t pin=(gpio_num_t)r.pin;
@@ -88,6 +92,7 @@ bool setRelay(Relay &r, bool on) {
   if(err!=ESP_OK){
     Serial.printf("GPIO %u write error: %d\n",r.pin,(int)err);return false;
   }
+  if(r.on!=on)r.lastChangeMs=(uint64_t)(esp_timer_get_time()/1000);
   r.on=on; // Commanded state, not relay-contact feedback.
   delayMicroseconds(30);
   int actual=gpio_get_level(pin);
@@ -112,7 +117,7 @@ bool configurePin(Relay &r) {
   // gpio_config selects the GPIO function in IO MUX, unlike set_direction.
   esp_err_t err=gpio_config(&cfg);
   if(err!=ESP_OK){Serial.printf("GPIO %u config error: %d\n",r.pin,(int)err);return false;}
-  r.gpioReady=true;
+  r.gpioReady=true;r.lastChangeMs=(uint64_t)(esp_timer_get_time()/1000);
   return setRelay(r,false);
 }
 void disablePin(Relay &r) {
@@ -143,6 +148,7 @@ void relayJson(JsonObject o, int i, const Relay &r, bool runtime) {
   o["id"]=i; o["name"]=r.name; o["gpio"]=r.pin; o["active_low"]=r.activeLow;
   if(runtime){
     o["on"]=r.on;o["gpio_ready"]=r.gpioReady;
+    o["cooldown_ms"]=relayCooldownMs((uint64_t)(esp_timer_get_time()/1000),r.lastChangeMs);
     const int expected=relayOutputLevel(r.on,r.activeLow);
     const int actual=r.gpioReady?gpio_get_level((gpio_num_t)r.pin):-1;
     o["gpio_expected"]=expected;o["gpio_level"]=actual;
@@ -299,7 +305,10 @@ String relayAction(const String &path,const char *body,int &code){
   int i=b["id"];if(i<0||i>=MAX_RELAYS){code=400;return "{\"error\":\"Invalid relay ID\"}";}
   if(path=="/api/switch/set"){
     if(!relays[i].configured||!b["on"].is<bool>()){code=400;return "{\"error\":\"Invalid relay or action\"}";}
-    if(!setRelay(relays[i],b["on"].as<bool>())){code=500;return "{\"error\":\"GPIO write or readback mismatch; inspect wiring and Serial log\"}";}
+    const bool on=b["on"].as<bool>();
+    if(relays[i].on!=on&&relayCooling(relays[i])){code=429;return "{\"error\":\"Relay cooldown: wait 1 second\"}";}
+    relays[i].pendingSchedule=false;
+    if(!setRelay(relays[i],on)){code=500;return "{\"error\":\"GPIO write or readback mismatch; inspect wiring and Serial log\"}";}
   }else{
     Relay next;
     if(path=="/api/switch/config"){
@@ -309,7 +318,7 @@ String relayAction(const String &path,const char *body,int &code){
     if(relays[i].configured&&relays[i].on&&next.configured&&(next.pin!=relays[i].pin||next.activeLow!=relays[i].activeLow)){code=409;return "{\"error\":\"Turn relay off before changing GPIO or polarity\"}";}
     if(!saveRelays(i,next)){Serial.printf("Relay save failed; NVS free entries: %u\n",(unsigned)prefs.freeEntries());code=500;return "{\"error\":\"Storage failed\"}";}
     bool samePin=relays[i].configured&&next.configured&&relays[i].pin==next.pin&&relays[i].activeLow==next.activeLow;
-    if(samePin){next.on=relays[i].on;next.gpioReady=relays[i].gpioReady;}
+    if(samePin){next.on=relays[i].on;next.gpioReady=relays[i].gpioReady;next.lastChangeMs=relays[i].lastChangeMs;}
     else if(relays[i].configured)disablePin(relays[i]);
     relays[i]=next;
     if(next.configured&&(!samePin||!next.gpioReady)&&!configurePin(relays[i])){
@@ -335,10 +344,18 @@ void processRequest(const char *payload){
 }
 
 void runSchedules(){
+  // A schedule that lands during the one-second cooldown waits, rather than being dropped.
+  for(auto &r:relays)if(r.configured&&r.pendingSchedule&&!relayCooling(r)){
+    r.pendingSchedule=false;setRelay(r,r.pendingOn);
+  }
   if(!timeValid())return;
   time_t t=time(nullptr);if(!advanceMinute(lastMinute,(int64_t)t/60))return;
   tm local;localtime_r(&t,&local);
-  for(auto &r:relays)if(r.configured)for(int i=0;i<r.count;i++)if(matchesSchedule(r.events[i],local.tm_wday,local.tm_hour*60+local.tm_min))setRelay(r,r.events[i].on);
+  for(auto &r:relays)if(r.configured)for(int i=0;i<r.count;i++)if(matchesSchedule(r.events[i],local.tm_wday,local.tm_hour*60+local.tm_min)){
+    bool on=r.events[i].on;
+    if(r.on!=on&&relayCooling(r)){r.pendingSchedule=true;r.pendingOn=on;}
+    else {r.pendingSchedule=false;setRelay(r,on);}
+  }
 }
 String randomToken(){
   char n[33];snprintf(n,sizeof(n),"%08lx%08lx%08lx%08lx",(unsigned long)esp_random(),(unsigned long)esp_random(),(unsigned long)esp_random(),(unsigned long)esp_random());return String(n);

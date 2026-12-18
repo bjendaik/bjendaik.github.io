@@ -4,6 +4,8 @@ Firmware mới độc lập dành cho ESP32 Classic (board ESP32 Dev Module, fla
 
 ## Khả năng
 
+- Mỗi relay có khoảng nghỉ ít nhất 1 giây giữa hai lần đổi trạng thái; áp dụng cả AP, MQTT và lịch. Lệnh tay quá nhanh bị từ chối, lịch đến trong khoảng nghỉ sẽ chờ. Xóa relay hoặc tắt an toàn khi reset được ưu tiên.
+
 - 0–8 relay, mỗi relay có GPIO, tên và mức kích LOW/HIGH do người dùng chọn trên Solar Cloud hoặc web AP.
 - 0–8 mốc giờ ON/OFF riêng từng relay, có ngày trong tuần và trạng thái kích hoạt; giờ Việt Nam UTC+7.
 - Lịch lưu NVS và thực hiện trên ESP32, không cần tab hoặc MQTT. Sau khi mất nguồn, tất cả relay có cấu hình khởi động OFF; cần NTP hoặc đồng bộ giờ từ điện thoại ở AP để lịch chạy lại. Không chạy bù mốc đã qua. Lệnh tay giữ đến mốc kế tiếp. Chỉnh GPIO/mức kích khi relay đang bật bị từ chối; GPIO mới luôn OFF.

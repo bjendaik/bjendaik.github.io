@@ -14,7 +14,7 @@ if (dest/"partitions.csv").exists():
     parser.error("Export into a fresh directory; a legacy partitions.csv is present.")
 main=(root/"src/main.cpp").read_text(encoding="utf-8")
 schedule=(root/"src/schedule.h").read_text(encoding="utf-8").replace("#pragma once\n","",1)
-schedule=schedule.replace("};\ninline bool matchesSchedule","};\ninline bool matchesSchedule(const ScheduleEvent &s, int weekday, int minute);\ninline bool allowedPin(int pin);\ninline bool relayOutputLevel(bool on, bool activeLow);\ninline bool overlap(const ScheduleEvent &a, const ScheduleEvent &b);\ninline bool advanceMinute(int64_t &highWater, int64_t now);\n\ninline bool matchesSchedule",1)
+schedule=schedule.replace("};\ninline bool matchesSchedule","};\ninline bool matchesSchedule(const ScheduleEvent &s, int weekday, int minute);\ninline uint32_t relayCooldownMs(uint64_t now, uint64_t lastChange);\ninline bool allowedPin(int pin);\ninline bool relayOutputLevel(bool on, bool activeLow);\ninline bool overlap(const ScheduleEvent &a, const ScheduleEvent &b);\ninline bool advanceMinute(int64_t &highWater, int64_t now);\n\ninline bool matchesSchedule",1)
 assert '#include "schedule.h"' in main
 main=main.replace('#include "schedule.h"', schedule)
 ap=(root/"src/ap_dashboard.h").read_text(encoding="utf-8").replace("#pragma once\n","",1)
