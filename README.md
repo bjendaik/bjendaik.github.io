@@ -102,3 +102,10 @@ Phản hồi lớn chia base64 và ghép lại UTF-8; không điền phản hồ
 Thay `index.html` trên GitHub và giữ `config.js` WSS/topic đang dùng. Firmware 2.13.0 dùng cùng bố cục thông số trên web ESP32; nạp OTA application đúng **N16R8** trong gói đầy đủ. Không dùng bootloader/partitions/merged.bin cho OTA. Firmware cũ trước2.8 vẫn phát toàn bộ trạng thái định kỳ, nên cần nâng cấp các máy đó để giảm lưu lượng.
 
 Nguồn phát triển: `cloud.js`, `cloud-shell.html`, `generate.py`, `vendor`, `MQTT_LICENSE.md`. Chạy `python3 SolarCloud/generate.py` sau khi sửa nguồn/giao diện firmware để sinh lại index.html. Trang và firmware đã được kiểm tra bằng mô phỏng/browser trong workspace; gói không tự publish GitHub hoặc truy cập broker/ESP32 thật của bạn.
+
+
+## Smart Switch (ESP32 Classic) · DEV
+
+Firmware độc lập và giao diện quản lý nhiều relay đang được phát triển trong [SmartSwitch/](SmartSwitch/README.md). Mỗi relay có GPIO, mức kích LOW/HIGH, tối đa 8 mốc giờ Bật/Tắt theo ngày, lưu và thực thi trên ESP32. Không thay firmware biến tần hay `update.json`. Đây là bản DEV, cần build và kiểm tra thiết bị thật trước khi dùng tải thật.
+
+Khi chỉ cập nhật phần Cloud/Smart Switch, chạy `python build-cloud.py` để giữ nguyên hai dashboard LuxPower/MQTT vendor đang nhúng trong `index.html`. Full build bằng `generate.py` vẫn cần source LuxPowerListener ngoài repo và sẽ tái sinh các dashboard, không dùng cho thay đổi chỉ liên quan Smart Switch.

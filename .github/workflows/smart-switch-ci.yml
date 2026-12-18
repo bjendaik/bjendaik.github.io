@@ -1,0 +1,26 @@
+name: Smart Switch DEV
+on:
+  push:
+    branches: ['feature/smart-switch-classic']
+    paths: ['SmartSwitch/**', 'smart-switch.html', 'cloud.js', 'cloud-shell.html', 'build-cloud.py', 'index.html', '.github/workflows/smart-switch-ci.yml']
+  pull_request:
+    paths: ['SmartSwitch/**', 'smart-switch.html', 'cloud.js', 'cloud-shell.html', 'build-cloud.py', 'index.html', '.github/workflows/smart-switch-ci.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: g++ -std=c++11 -Wall -Wextra -Werror SmartSwitch/test/schedule_test.cpp -o /tmp/switch-test && /tmp/switch-test
+      - run: python build-cloud.py && git diff --exit-code -- index.html
+      - run: node --check cloud.js
+      - run: pip install platformio
+      - run: pio run -d SmartSwitch
+      - uses: actions/upload-artifact@v4
+        with:
+          name: smart-switch-esp32-classic-dev
+          path: SmartSwitch/.pio/build/esp32dev/firmware.bin
