@@ -33,8 +33,8 @@ jobs:
       - name: Package Arduino 3.3.0 binaries
         run: |
           mkdir -p dist-smart-switch
-          cp /tmp/arduino-build/SmartSwitch.ino.merged.bin dist-smart-switch/SmartSwitch-ESP32-Classic-0.1.0-dev.6-full.bin
-          cp /tmp/arduino-build/SmartSwitch.ino.bin dist-smart-switch/SmartSwitch-ESP32-Classic-0.1.0-dev.6-app.bin
+          cp /tmp/arduino-build/SmartSwitch.ino.merged.bin dist-smart-switch/SmartSwitch-ESP32-Classic-0.1.0-dev.7-full.bin
+          cp /tmp/arduino-build/SmartSwitch.ino.bin dist-smart-switch/SmartSwitch-ESP32-Classic-0.1.0-dev.7-app.bin
           cp SmartSwitch/README.md dist-smart-switch/
           (cd dist-smart-switch && sha256sum *.bin > SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4

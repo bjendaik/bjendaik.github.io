@@ -15,7 +15,7 @@ MOCK = r"""<script>
 (() => {
  const prefix = 'mock/lab', encoder = new TextEncoder(), relays = [];
  const dev = {
-   switch_test:{device_id:'switch_test',device_type:'smart_switch',device_name:'Công tắc thử',version:'0.1.0-dev.6',mqtt:{rpc_nonce:'test_switch_nonce',interval_seconds:3}},
+   switch_test:{device_id:'switch_test',device_type:'smart_switch',device_name:'Công tắc thử',version:'0.1.0-dev.7',mqtt:{rpc_nonce:'test_switch_nonce',interval_seconds:3}},
    lux_test:{device_id:'lux_test',device_name:'LuxPower thử',mqtt:{rpc_nonce:'test_lux_nonce',interval_seconds:3}}
  };
  const calls = []; window.__mock = {calls,relays};
@@ -88,7 +88,8 @@ with sync_playwright() as pw:
     page.locator("#cloudPassword").fill("mock-password")
     page.locator("#cloudConnect").click()
     expect(page.locator("#cloudDevice option[value='switch_test']")).to_have_text("Công tắc · Công tắc thử")
-    expect(page.locator("#cloudDevice option[value='lux_test']")).to_have_text("LuxPower thử")
+    expect(page.locator("#cloudSwitch")).to_have_attribute("aria-current","page")
+    expect(page.locator("#cloudDevice option[value='lux_test']")).to_have_count(0)
     page.locator("#cloudDevice").select_option("switch_test")
     frame=page.frame_locator("#cloudFrame")
     expect(frame.locator("h1")).to_have_text("Công tắc thông minh")
@@ -117,11 +118,15 @@ with sync_playwright() as pw:
     frame.locator("#save").click()
     expect(frame.locator(".eventline")).to_contain_text("08:30")
     page.wait_for_timeout(120)
+    page.locator("#cloudLux").click()
+    expect(page.locator("#cloudDevice option[value='lux_test']")).to_have_text("LuxPower thử")
+    expect(page.locator("#cloudDevice option[value='switch_test']")).to_have_count(0)
     page.locator("#cloudDevice").select_option("lux_test")
     assert page.locator("#cloudFrame").get_attribute("srcdoc").find("Công tắc thông minh") == -1, "Wrong dashboard for inverter"
     assert page.evaluate("window.SolarCloud.active('lux_test')")
     assert not page.evaluate("window.SolarCloud.active('switch_test')")
-    page.locator("#cloudDevice").select_option("switch_test")
+    frame.locator("a[href='#smart-switch']").click()
+    expect(page.locator("#cloudSwitch")).to_have_attribute("aria-current","page")
     expect(frame.locator(".eventline")).to_contain_text("08:30")
     page.wait_for_timeout(120)
     expect(frame.locator(".relay-name")).to_have_text("Đèn thử")

@@ -5,6 +5,7 @@
 #include <Preferences.h>
 #include <ArduinoJson.h>
 #include <mqtt_client.h>
+#include <esp_crt_bundle.h>
 #include <esp_system.h>
 #include <esp_arduino_version.h>
 #include <mbedtls/base64.h>
@@ -25,7 +26,7 @@
 #endif
 
 constexpr int MAX_RELAYS=8, MAX_EVENTS=8, MAX_PACKET=6144;
-constexpr char VERSION[]="0.1.0-dev.6";
+constexpr char VERSION[]="0.1.0-dev.7";
 struct Relay {
   bool configured=false, activeLow=true, on=false, gpioReady=false;
   uint8_t pin=0, count=0;
@@ -34,8 +35,11 @@ struct Relay {
 };
 Relay relays[MAX_RELAYS];
 Preferences prefs;
-String deviceId, deviceName, wifiSsid, wifiPass, broker, mqttUser, mqttPass, ca, prefix, uri, rootTopic, requestTopic, availabilityTopic, lwt, nonce;
+String deviceId, deviceName, wifiSsid, wifiPass, broker, mqttUser, mqttPass, prefix, rootTopic, requestTopic, availabilityTopic, lwt, nonce;
 int port=8883;
+String networkError;
+constexpr char DEFAULT_BROKER[]="kd11e3a5.ala.asia-southeast1.emqxsl.com";
+constexpr char DEFAULT_PREFIX[]="luxpower";
 esp_mqtt_client_handle_t mqtt=nullptr;
 std::atomic<bool> connected{false};
 std::atomic<uint32_t> connectionEpoch{0}, subscribedEpoch{0};
@@ -170,14 +174,28 @@ void loadRelays(){
   }
   for(int i=0;i<MAX_RELAYS;i++)if(parsed[i].configured){relays[i]=parsed[i];configurePin(relays[i]);}
 }
+bool networkFail(const char *message){networkError=message;return false;}
 bool loadNetwork(JsonObjectConst o) {
-  if(o.isNull()||!o["port"].is<int>())return false;
-  const char *keys[]={"wifi_ssid","wifi_password","broker","mqtt_username","mqtt_password","ca_pem","topic_prefix","device_name"};
-  for(auto k:keys)if(!o[k].is<const char*>())return false;
-  String ssid=o["wifi_ssid"].as<String>(), pass=o["wifi_password"].as<String>(), host=o["broker"].as<String>(), user=o["mqtt_username"].as<String>(), pw=o["mqtt_password"].as<String>(), cert=o["ca_pem"].as<String>(), pre=o["topic_prefix"].as<String>(), name=o["device_name"].as<String>();
+  networkError="";
+  if(o.isNull())return networkFail("Cấu hình mạng không tồn tại.");
+  if(!o["port"].is<int>())return networkFail("Cổng MQTT không hợp lệ.");
+  const char *keys[]={"wifi_ssid","wifi_password","broker","mqtt_username","mqtt_password","topic_prefix","device_name"};
+  for(auto k:keys)if(!o[k].is<const char*>())return networkFail("Thiếu trường cấu hình mạng.");
+  String ssid=o["wifi_ssid"].as<String>(), pass=o["wifi_password"].as<String>(), host=o["broker"].as<String>(), user=o["mqtt_username"].as<String>(), pw=o["mqtt_password"].as<String>(), pre=o["topic_prefix"].as<String>(), name=o["device_name"].as<String>();
+  host.trim();pre.trim();name.trim();
+  // Hostname alone is enough. Also accept an accidentally pasted mqtts:// prefix.
+  if(host.startsWith("mqtts://"))host.remove(0,8);
   int p=o["port"];
-  if(!ssid.length()||ssid.length()>32||pass.length()>64||!validHost(host)||!validPrefix(pre)||p<1||p>65535||!user.length()||user.length()>128||!pw.length()||pw.length()>256||name.length()<1||name.length()>64||cert.length()>12000||cert.indexOf("-----BEGIN CERTIFICATE-----")<0||cert.indexOf("-----END CERTIFICATE-----")<0)return false;
-  wifiSsid=ssid;wifiPass=pass;broker=host;mqttUser=user;mqttPass=pw;ca=cert;prefix=pre;deviceName=name;port=p;return true;
+  if(!ssid.length()||ssid.length()>32)return networkFail("Tên Wi-Fi phải có từ 1 đến 32 byte.");
+  if(pass.length()>64)return networkFail("Mật khẩu Wi-Fi quá dài.");
+  if(!validHost(host))return networkFail("Địa chỉ broker không hợp lệ. Nhập tên miền hoặc IP, cổng nhập riêng.");
+  if(p<1||p>65535)return networkFail("Cổng MQTT phải từ 1 đến 65535.");
+  if(!validPrefix(pre))return networkFail("Topic prefix không hợp lệ. Kiểm tra ký tự hoặc dấu /.");
+  if(!user.length()||user.length()>128)return networkFail("Tên tài khoản MQTT không hợp lệ.");
+  if(!pw.length()||pw.length()>256)return networkFail("Cần nhập mật khẩu MQTT hợp lệ.");
+  if(!name.length()||name.length()>64)return networkFail("Tên thiết bị phải có từ 1 đến 64 byte.");
+  // Older saved configurations may contain ca_pem; no longer required or used.
+  wifiSsid=ssid;wifiPass=pass;broker=host;mqttUser=user;mqttPass=pw;prefix=pre;deviceName=name;port=p;return true;
 }
 void processSerial(){
   static String line; static bool overflow=false;
@@ -211,11 +229,14 @@ void mqttEvent(void *,esp_event_base_t,int32_t ev,void *ptr){
   if(ev==MQTT_EVENT_CONNECTED){
     uint32_t v=connectionEpoch.fetch_add(1)+1; (void)v;
     connected.store(true);
+    Serial.println("MQTT connected.");
   } else if(ev==MQTT_EVENT_SUBSCRIBED){
     subscribedEpoch.store(connectionEpoch.load());
   } else if(ev==MQTT_EVENT_DISCONNECTED){
     connected.store(false); connectionEpoch.fetch_add(1);
     free(buf);buf=nullptr;total=received=0;
+  } else if(ev==MQTT_EVENT_ERROR){
+    if(e->error_handle)Serial.printf("MQTT connection error: type=%d, return_code=%d, TLS=0x%x\n",(int)e->error_handle->error_type,(int)e->error_handle->connect_return_code,(unsigned)e->error_handle->esp_tls_last_esp_err);
   } else if(ev==MQTT_EVENT_DATA){
     if(e->current_data_offset==0){
       free(buf);buf=nullptr;total=received=0;
@@ -229,11 +250,13 @@ void mqttEvent(void *,esp_event_base_t,int32_t ev,void *ptr){
   }
 }
 void startMqtt(){
-  uri="mqtts://"+broker+":"+String(port);
   esp_mqtt_client_config_t cfg={};
   // ESP32 Arduino 3.3.0 / ESP-IDF 5.x MQTT configuration.
-  cfg.broker.address.uri=uri.c_str();
-  cfg.broker.verification.certificate=ca.c_str();
+  cfg.broker.address.hostname=broker.c_str();
+  cfg.broker.address.port=port;
+  cfg.broker.address.transport=MQTT_TRANSPORT_OVER_SSL;
+  // Verify publicly trusted certificates and hostnames using the ESP-IDF root bundle.
+  cfg.broker.verification.crt_bundle_attach=esp_crt_bundle_attach;
   cfg.credentials.client_id=deviceId.c_str();
   cfg.credentials.username=mqttUser.c_str();
   cfg.credentials.authentication.password=mqttPass.c_str();
@@ -342,13 +365,12 @@ String settingsPage(){
   h+="<label>Tên thiết bị<input name='device_name' maxlength='64' required value='"+escapeHtml(deviceName.length()?deviceName:"Smart Switch")+"'></label>";
   h+="<label>Wi-Fi SSID<input name='wifi_ssid' maxlength='32' required value='"+escapeHtml(wifiSsid)+"'></label>";
   h+="<label>Mật khẩu Wi-Fi<input name='wifi_password' type='password' maxlength='64' autocomplete='new-password'></label><label><input name='open_wifi' type='checkbox' value='1'> Wi-Fi không mật khẩu</label>";
-  h+="<label>MQTT broker (TLS)<input name='broker' required maxlength='253' value='"+escapeHtml(broker)+"'></label>";
+  h+="<label>MQTT Broker<input name='broker' required maxlength='253' value='"+escapeHtml(broker.length()?broker:DEFAULT_BROKER)+"'></label>";
   h+="<label>Cổng MQTT<input name='port' type='number' min='1' max='65535' required value='"+String(port)+"'></label>";
-  h+="<label>Topic prefix<input name='topic_prefix' required maxlength='100' value='"+escapeHtml(prefix.length()?prefix:"luxpower/nhatoi")+"'></label>";
+  h+="<label>Topic prefix<input name='topic_prefix' required maxlength='100' value='"+escapeHtml(prefix.length()?prefix:DEFAULT_PREFIX)+"'></label>";
   h+="<label>MQTT username<input name='mqtt_username' required maxlength='128' value='"+escapeHtml(mqttUser)+"'></label>";
   h+="<label>MQTT password<input name='mqtt_password' type='password' maxlength='256' autocomplete='new-password'></label>";
-  h+="<label>CA PEM<textarea name='ca_pem' maxlength='12000' placeholder='-----BEGIN CERTIFICATE-----'></textarea></label>";
-  h+="<small>Mật khẩu và CA để trống sẽ giữ cấu hình đã lưu; Wi-Fi mở phải chọn ô bên trên. Lần đầu cần nhập mật khẩu MQTT và CA hợp lệ.</small><button type='submit'>Lưu và chuyển sang Wi-Fi</button></form>";
+  h+="<small>Mật khẩu để trống sẽ giữ cấu hình đã lưu; Wi-Fi mở chọn ô bên trên. Lần đầu nhập mật khẩu MQTT.</small><button type='submit'>Lưu và chuyển sang Wi-Fi</button></form>";
   if(provisioned)h+="<form method='post' action='/settings/restart'><input type='hidden' name='token' value='"+apToken+"'><button>Thoát AP, dùng cấu hình đã lưu</button></form>";
   return h+"</main></html>";
 }
@@ -361,18 +383,17 @@ void saveAPNetwork(){
   d["broker"]=apServer.arg("broker");d["port"]=apServer.arg("port").toInt();
   d["mqtt_username"]=apServer.arg("mqtt_username");
   d["mqtt_password"]=apServer.arg("mqtt_password").length()?apServer.arg("mqtt_password"):mqttPass;
-  d["ca_pem"]=apServer.arg("ca_pem").length()?apServer.arg("ca_pem"):ca;
   d["topic_prefix"]=apServer.arg("topic_prefix");d["device_name"]=apServer.arg("device_name");
   String json;
   if(d.overflowed()||!serializeJson(d,json)||json.length()>18000){apSend(400,"text/plain","Invalid configuration size");return;}
   String previous=readBlob("network",18000);
-  if(!loadNetwork(d.as<JsonObjectConst>())){apSend(400,"text/html; charset=utf-8","<meta charset='utf-8'>Cấu hình không hợp lệ. <a href='/settings'>Quay lại</a>");return;}
+  if(!loadNetwork(d.as<JsonObjectConst>())){apSend(400,"text/html; charset=utf-8",String("<meta charset='utf-8'>")+escapeHtml(networkError)+" <a href='/settings'>Quay lại</a>");return;}
   if(prefs.putBytes("network",json.c_str(),json.length())!=json.length()){
     d.clear();
     if(previous.length()&&!deserializeJson(d,previous))loadNetwork(d.as<JsonObjectConst>());
-    else {wifiSsid="";wifiPass="";broker="";mqttUser="";mqttPass="";ca="";prefix="";deviceName="";port=8883;}
+    else {wifiSsid="";wifiPass="";broker="";mqttUser="";mqttPass="";prefix="";deviceName="";port=8883;}
     Serial.printf("Network save failed; NVS free entries: %u\n",(unsigned)prefs.freeEntries());
-    apSend(500,"text/plain","NVS save failed. Check free space, especially CA certificate size.");return;
+    apSend(500,"text/plain; charset=utf-8","Không lưu được cấu hình mạng. Kiểm tra bộ nhớ NVS.");return;
   }
   apSend(200,"text/html; charset=utf-8","<meta charset='utf-8'>Đã lưu. ESP32 sẽ khởi động lại, relay về OFF và thử kết nối Wi-Fi.");apRestartAt=millis()+1500;
 }

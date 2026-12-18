@@ -15,7 +15,7 @@ args=parser.parse_args()
 data=json.loads(args.config.read_text(encoding="utf-8"))
 line=json.dumps(data,ensure_ascii=False,separators=(",",":")).encode("utf-8")
 if len(line)>18000 or b"REPLACE_WITH" in line or b"YOUR_" in line:
-    parser.error("Fill the local configuration (including the trusted broker CA).")
+    parser.error("Fill the local configuration.")
 with serial.Serial(args.port,115200,timeout=1,write_timeout=10) as ser:
     time.sleep(3)
     ser.reset_input_buffer()

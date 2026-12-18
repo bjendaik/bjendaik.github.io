@@ -29,7 +29,7 @@ main=main.replace(marker,protos+"\n\n"+marker,1)
 main=main.replace("bool validId(const String &s, size_t max=80) {","bool validId(const String &s, size_t max) {",1)
 main=main.replace("void publish(const String &topic, const String &payload, bool retain=false){","void publish(const String &topic, const String &payload, bool retain){",1)
 header="""/*
- * Solar Cloud Smart Switch 0.1.0-dev.6 — ESP32 Classic 4 MB
+ * Solar Cloud Smart Switch 0.1.0-dev.7 — ESP32 Classic 4 MB
  * Arduino IDE: esp32 3.3.0 + ArduinoJson 7.4.1
  * Uses standard ESP32 NVS. No custom partitions.csv required.
  * Generated from SmartSwitch/src/main.cpp and schedule.h; same MQTT protocol and relay configuration.
