@@ -247,7 +247,7 @@ void runSchedules(){
 void setup(){
   Serial.begin(115200);requests=xQueueCreate(6,sizeof(Incoming));
   uint64_t mac=ESP.getEfuseMac();char id[32];snprintf(id,sizeof(id),"switch_%012llx",(unsigned long long)(mac&0xffffffffffffULL));deviceId=id;
-  if(!prefs.begin("switch",false)||!requests){Serial.println("Storage or queue failure.");return;}
+  if(!prefs.begin("switch",false,"switch_nvs")||!requests){Serial.println("Storage or queue failure.");return;}
   loadRelays();String network=readBlob("network",18000);
   DynamicJsonDocument d(20000);provisioned=network.length()&&!deserializeJson(d,network)&&loadNetwork(d.as<JsonObjectConst>());
   Serial.printf("Smart Switch %s | %s\n",VERSION,deviceId.c_str());
