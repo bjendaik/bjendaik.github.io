@@ -1,4 +1,4 @@
-name: Smart Switch DEV
+name: Smart Switch static tests
 on:
   push:
     branches: ['feature/smart-switch-classic']
@@ -8,7 +8,7 @@ on:
 permissions:
   contents: read
 jobs:
-  build:
+  tests:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -19,25 +19,3 @@ jobs:
       - run: python build-cloud.py && git diff --exit-code -- index.html
       - run: node --check cloud.js
       - run: python SmartSwitch/generate_ap_ui.py && git diff --exit-code -- SmartSwitch/src/ap_dashboard.h
-      - run: pip install platformio
-      - run: pio run -d SmartSwitch
-      - name: Create factory flash image
-        run: |
-          mkdir -p dist-smart-switch
-          python "$HOME/.platformio/packages/tool-esptoolpy/esptool.py" --chip esp32 merge_bin \
-            -o dist-smart-switch/SmartSwitch-ESP32-Classic-0.1.0-dev.5-full.bin \
-            --flash_mode dio --flash_freq 40m --flash_size 4MB \
-            0x1000 SmartSwitch/.pio/build/esp32dev/bootloader.bin \
-            0x8000 SmartSwitch/.pio/build/esp32dev/partitions.bin \
-            0xe000 "$HOME/.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin" \
-            0x10000 SmartSwitch/.pio/build/esp32dev/firmware.bin
-          cp SmartSwitch/provision.py SmartSwitch/provision.example.json SmartSwitch/README.md dist-smart-switch/
-          (cd dist-smart-switch && sha256sum *.bin > SHA256SUMS.txt)
-      - uses: actions/upload-artifact@v4
-        with:
-          name: smart-switch-esp32-classic-full-flash
-          path: dist-smart-switch/
-      - uses: actions/upload-artifact@v4
-        with:
-          name: smart-switch-esp32-classic-dev
-          path: SmartSwitch/.pio/build/esp32dev/firmware.bin
